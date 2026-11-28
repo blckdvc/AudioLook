@@ -6,7 +6,6 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private let titleLabel = NSTextField(labelWithString: Lang.t("No file", "Aucun fichier"))
     private let infoLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "0:00.0 / 0:00.0")
-    private let headerStack = NSStackView()            // titre + infos, dans la barre d'outils
     private let playButton = NSButton()
     private let loopButton = NSButton()
     private let fullButton = NSButton()
@@ -98,10 +97,6 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         waveform.provideURL = { [weak self] in self?.exportURL() }   // glisser la forme d'onde = exporter
         waveform.onSpace = { [weak self] in self?.togglePlay() }      // barre d'espace → lecture / pause
 
-        headerStack.orientation = .vertical; headerStack.alignment = .leading; headerStack.spacing = 1
-        headerStack.setViews([titleLabel, infoLabel], in: .leading)
-        headerStack.widthAnchor.constraint(lessThanOrEqualToConstant: 360).isActive = true
-        headerStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
 
         // Curseurs : ils prennent la largeur disponible de leur carte
         volSlider.minValue = 0; volSlider.maxValue = 1; volSlider.doubleValue = 1; volSlider.target = self; volSlider.action = #selector(volChanged)
@@ -636,10 +631,17 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let t = Timer(timeInterval: 1.0/30.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
-    private func tick() { waveform.progress = active.progress; timeLabel.stringValue = timeText() }
+    private func tick() { waveform.progress = active.progress; timeLabel.stringValue = timeText(); syncWindowTitle() }
+    /// Nom du fichier et infos = titre et sous-titre natifs de la fenêtre (barre d'outils unifiée) :
+    /// le système les affiche et les tronque lui-même, sans capsule autour.
+    private func syncWindowTitle() {
+        guard let w = view.window else { return }
+        if w.title != titleLabel.stringValue { w.title = titleLabel.stringValue }
+        if w.subtitle != infoLabel.stringValue { w.subtitle = infoLabel.stringValue }
+    }
     private func refresh() {
         waveform.progress = active.progress; waveform.loopA = active.loopA; waveform.loopB = active.loopB
-        timeLabel.stringValue = timeText()
+        timeLabel.stringValue = timeText(); syncWindowTitle()
         playButton.image = sym(active.isPlaying ? "pause.fill" : "play.fill")
         loopButton.contentTintColor = active.loopEnabled ? .controlAccentColor : .secondaryLabelColor
         styleTransport()
@@ -677,7 +679,6 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
 
 // MARK: Barre d'outils (titre du fichier à gauche, transport à droite)
 extension PlayerViewController: NSToolbarDelegate {
-    private static let tbTitle = NSToolbarItem.Identifier("AudioLook.title")
     private static let tbWhole = NSToolbarItem.Identifier("AudioLook.wholeLoop")
     private static let tbLoop = NSToolbarItem.Identifier("AudioLook.loop")
     private static let tbPlay = NSToolbarItem.Identifier("AudioLook.play")
@@ -689,7 +690,7 @@ extension PlayerViewController: NSToolbarDelegate {
         return t
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.tbTitle, .flexibleSpace, Self.tbWhole, Self.tbLoop, Self.tbPlay, Self.tbTime, .space]
+        [.flexibleSpace, Self.tbWhole, Self.tbLoop, Self.tbPlay, Self.tbTime, .space]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
@@ -698,8 +699,6 @@ extension PlayerViewController: NSToolbarDelegate {
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
         switch id {
-        case Self.tbTitle:
-            item.view = headerStack; item.label = Lang.t("File", "Fichier"); item.visibilityPriority = .high
         case Self.tbWhole:
             item.view = fullButton; item.label = fullButton.title
         case Self.tbLoop:

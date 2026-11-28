@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let c = PlayerViewController()
             let w = NSWindow(contentViewController: c)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            w.titleVisibility = .hidden                 // barre de titre masquée
+            w.titleVisibility = .visible                // titre = nom du fichier, sous-titre = infos (voir syncWindowTitle)
             w.titlebarAppearsTransparent = true
             w.title = "AudioLook"
             w.isMovableByWindowBackground = true        // on déplace par le fond (la forme d'onde ne bouge pas la fenêtre)
