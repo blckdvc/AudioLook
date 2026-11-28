@@ -4,7 +4,9 @@ A macOS **audio loop** player in a floating / menu-bar window, with **high-quali
 time-stretch and transposition (Signalsmith Stretch engine, offline rendering).
 Made to audition and prepare samples before dragging them into a DAW.
 
-The interface follows the system language (English, or French on a French macOS).
+A translucent macOS window in the style of the system's own apps: file and transport in the
+toolbar, settings grouped in two cards, light and dark mode. The interface follows the system
+language (English, or French on a French macOS).
 See the [changelog](CHANGELOG.md) for what's new.
 
 ![AudioLook — a loop with its waveform and playhead](docs/screenshot-waveform.png)
@@ -25,14 +27,14 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - **A/B loop** with crossfade (click-free): two handles, or the **bar at the top between
   A and B** to slide the whole region (freely, or snapped to the grid).
 - **Tempo (BPM)**: automatic detection + match to a target BPM (pitch unchanged).
-  Source BPM is editable, or enter the number of beats.
+  The source BPM (after the ←) is editable, or enter the loop's length in beats.
 - **Transposition** −24…+24 semitones (tempo unchanged).
 - **MIDI keyboard**: play the A/B region as a sampler, from a MIDI keyboard or from a DAW track;
   the playhead follows the note you play (see below).
-- **Magnetic grid** (1/16, 1/8, 1/4, bar) derived from the BPM.
+- **Magnetic grid** (1/16, 1/8, 1/4, bar) derived from the BPM, switched on with **Snap**.
 - **Attack preserved** at the loop start (no fade over the first transient — the kick stays punchy).
-- **Volume**, adjustable window **transparency**, values editable from the keyboard.
-- **Bypass processing** to compare with the original.
+- **Volume**, adjustable window **transparency**; click any value to type it.
+- **Bypass** to compare with the original.
 - **Follow the Finder selection**: selecting an audio file opens and plays it automatically;
   a non-audio selection stops playback. Playback also stops when the window is closed.
 - **Export**: **drag the waveform** straight into any DAW (or the Finder) — drop it exactly
@@ -89,14 +91,14 @@ the same from your Mac.
 
 ## Play the sample from a MIDI keyboard
 
-Tick **MIDI keyboard** (on by default) and play: AudioLook works as a classic **sampler**. The
+Switch on **MIDI keyboard** (on by default) and play: AudioLook works as a classic **sampler**. The
 **root** note (C3 by default) plays the A/B region exactly as you hear it, with the current pitch
 and tempo. Each semitone above or below plays it faster or slower, so pitch and length change
 together, like on an MPC.
 
 ![AudioLook — a held C3 looping the A/B region, the playhead following the note, and the root field](docs/screenshot-keyboard.png)
 
-- **Root note**: type it in the **root** field, as a note name (`C3`, `f#2`, `Bb1`) or a MIDI
+- **Root note**: type it in the root field (next to **MIDI keyboard**), as a note name (`C3`, `f#2`, `Bb1`) or a MIDI
   number (`60`), then press Return. Or click in the field and play a key: that key becomes the root.
 - **Play once**: the region plays to its end at most. **Loop A/B while held**: the region loops
   for as long as the key is held. In both modes, **releasing the key stops the sound**.
@@ -140,7 +142,7 @@ To build the DMG: `./makedmg.command` (produces `AudioLook.dmg`).
 
 `NOINSTALL=1 ./build.sh` builds and signs the app without installing or launching it.
 
-Launched with `-demoData YES`, the app opens synthesized loops instead of following the Finder selection, and stays silent: this is how the screenshots above are made. `-demoStage midi` opens the MIDI file, `-demoStage keyboard` holds a note on the sampler as if played from a MIDI keyboard (`-demoNote 67` picks the note), `-demoStage update` shows the update window without installing anything (add `-demoAllowInstall YES` on a test copy to run the whole update unattended), `-demoLoopA 0.25 -demoLoopB 0.5` sets the A/B region, `-demoTargetBPM 140` the target tempo and `-demoTranspose 3` the transposition.
+Launched with `-demoData YES`, the app opens synthesized loops instead of following the Finder selection, and stays silent: this is how the screenshots above are made. `-demoStage midi` opens the MIDI file, `-demoStage keyboard` holds a note on the sampler as if played from a MIDI keyboard (`-demoNote 67` picks the note), `-demoStage update` shows the update window without installing anything (add `-demoAllowInstall YES` on a test copy to run the whole update unattended), `-demoLoopA 0.25 -demoLoopB 0.5` sets the A/B region, `-demoTargetBPM 140` the target tempo, `-demoTranspose 3` the transposition and `-demoAppearance dark` (or `light`) forces the appearance. On each push, CI captures the window this way in light and dark mode (`screenshots-<sha>` artifact).
 
 ## Architecture
 
