@@ -2,6 +2,16 @@
 
 All notable changes to **AudioLook**.
 
+## 1.5.0 — 2026-11-28
+- **A new, more modern window.** The file name and the transport (Whole loop, loop, play, time)
+  move into a unified toolbar, and the window background is translucent, in light and dark mode.
+- Settings are grouped in two cards: **Tempo** (target ← source), **Pitch** and **Volume**;
+  **Snap**, **Length** (beats) and **MIDI keyboard**.
+- Switches replace the checkboxes, and the values are plain text you click to edit.
+- The grid is a segmented control: 1/16 · 1/8 · 1/4 · Bar (1/128, 1/64 and 1/32 are gone).
+- The waveform's played part has an accent gradient, with rounder A/B handles.
+- The window is a little larger by default (720 × 520).
+
 ## 1.4.2 — 2026-11-25
 - **Type the root note.** The list of 128 notes is replaced by a small field: type a note name
   (`C3`, `f#2`, `Bb1`) or a MIDI number (`60`) and press Return. Without an octave (`F#`), octave 3
