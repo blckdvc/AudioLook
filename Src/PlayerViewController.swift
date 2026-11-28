@@ -91,7 +91,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         fullButton.wantsLayer = true; fullButton.layer?.cornerRadius = 11
         fullButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
         fullButton.widthAnchor.constraint(equalToConstant: fullButton.intrinsicContentSize.width + 22).isActive = true
-        timeLabel.widthAnchor.constraint(equalToConstant: 112).isActive = true
+        timeLabel.widthAnchor.constraint(equalToConstant: 118).isActive = true
 
         waveform.onSeek = { [weak self] f in self?.active.seek(toGlobal: f); self?.refresh() }
         waveform.onLoopChange = { [weak self] a, b in self?.active.setLoopRegion(a: a, b: b); self?.refresh() }
@@ -206,7 +206,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         midiDot.widthAnchor.constraint(equalToConstant: 6).isActive = true
         midiDot.heightAnchor.constraint(equalToConstant: 6).isActive = true
         let dragIcon = icon("square.and.arrow.up")
-        let dragShort = label(Lang.t("Drag the waveform to a DAW", "Glissez l'onde vers un DAW"))
+        let dragShort = label(Lang.t("Drag to a DAW", "Glissez vers un DAW"))
         for v in [dragIcon, dragShort] as [NSView] {
             v.toolTip = Lang.t("Drag the waveform to a DAW / Finder · click to seek · scroll to zoom (⇧ to pan)",
                                "Glissez la forme d'onde vers un DAW / Finder · clic pour vous positionner · molette : zoom (⇧ : défiler)")
@@ -689,7 +689,7 @@ extension PlayerViewController: NSToolbarDelegate {
         return t
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.tbTitle, .flexibleSpace, Self.tbWhole, Self.tbLoop, Self.tbPlay, Self.tbTime]
+        [Self.tbTitle, .flexibleSpace, Self.tbWhole, Self.tbLoop, Self.tbPlay, Self.tbTime, .space]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
@@ -710,6 +710,11 @@ extension PlayerViewController: NSToolbarDelegate {
             item.view = timeLabel; item.label = Lang.t("Time", "Temps")
         default:
             return nil
+        }
+        // macOS 26 entoure chaque élément de barre d'outils d'une capsule de verre, qui rogne le titre :
+        // on la retire (propriété absente des versions précédentes, d'où le test).
+        if item.responds(to: NSSelectorFromString("setHidesSharedBackground:")) {
+            item.setValue(true, forKey: "hidesSharedBackground")
         }
         return item
     }
