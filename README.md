@@ -4,8 +4,9 @@ A macOS **audio loop** player in a floating / menu-bar window, with **high-quali
 time-stretch and transposition (Signalsmith Stretch engine, offline rendering).
 Made to audition and prepare samples before dragging them into a DAW.
 
-A translucent macOS window in the style of the system's own apps: file and transport in the
-toolbar, settings grouped in two cards, light and dark mode. The interface follows the system
+A translucent macOS window in the style of the system's own apps: the waveform on a light card
+with a time ruler, the transport right under it, three tiles (Tempo, Pitch, Grid) and a MIDI
+keyboard strip, in light and dark mode. The interface follows the system
 language (English, or French on a French macOS).
 See the [changelog](CHANGELOG.md) for what's new.
 
@@ -22,25 +23,26 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
   built-in General MIDI sound bank. The display becomes a **piano-roll** and every control below
   (loop, tempo, transpose, zoom/pan, grid, space bar) works the same way. Dragging the piano-roll
   exports a **`.mid`** of the A/B region (with your transposition) to drop into your DAW.
-- **Waveform** with playhead; click to seek. **Zoom** with the mouse wheel or a trackpad pinch;
+- **Waveform** with playhead and a time ruler; click to seek. **Zoom** with the mouse wheel or a trackpad pinch;
   **pan** with a two-finger horizontal scroll (trackpad) or **Shift + wheel** (mouse).
 - **A/B loop** with crossfade (click-free): two handles, or the **bar at the top between
   A and B** to slide the whole region (freely, or snapped to the grid).
 - **Tempo (BPM)**: automatic detection + match to a target BPM (pitch unchanged).
-  The source BPM (after the ←) is editable, or enter the loop's length in beats.
+  The source BPM ("original" in the Tempo tile) is editable, or enter the loop's length in beats.
 - **Transposition** −24…+24 semitones (tempo unchanged).
 - **MIDI keyboard**: play the A/B region as a sampler, from a MIDI keyboard or from a DAW track;
   the playhead follows the note you play (see below).
 - **Magnetic grid** (1/16, 1/8, 1/4, bar) derived from the BPM, switched on with **Snap**.
 - **Attack preserved** at the loop start (no fade over the first transient — the kick stays punchy).
-- **Volume**, adjustable window **transparency**; click any value to type it.
-- **Bypass** to compare with the original.
+- **Volume**; click any large value to type it, double-click a slider to reset it.
+- **Original** to compare with the unprocessed file.
+- Window **opacity** (100 % to 50 %) from the menu bar icon's menu.
 - **Follow the Finder selection**: selecting an audio file opens and plays it automatically;
   a non-audio selection stops playback. Playback also stops when the window is closed.
 - **Export**: **drag the waveform** straight into any DAW (or the Finder) — drop it exactly
   where you want it in the arrangement. The exported WAV (24-bit) includes the applied pitch and
   tempo, and, if the A/B loop isn't the whole file, contains only the segment between the markers.
-- Settings **kept from one file to the next** (volume / pitch / bypass). The tempo resets to
+- Settings **kept from one file to the next** (volume / pitch / Original). The tempo resets to
   each sample's own detected BPM.
 
 ### In pictures
@@ -118,9 +120,9 @@ together, like on an MPC.
   where you want (the playhead position, for instance) — works with any DAW. A single **click**
   on the waveform still moves the playhead; the A/B handles and the top bar keep their own drags.
 - **Processing included**: the exported WAV reflects the current pitch and tempo (unless
-  **Bypass** is on, which exports the original).
+  **Original** is on, which exports the unprocessed file).
 - **A/B region**: when the A/B loop is *not* the whole file, only the segment between the A and B
-  markers is exported. Click **Whole loop** to reset A/B and export the whole file.
+  markers is exported. Click **All** in the A/B chip on the waveform to reset A/B and export the whole file.
 - To **save** the file instead of dropping it in a DAW, just drag it into a Finder window or onto
   the Desktop.
 
