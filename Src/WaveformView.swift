@@ -26,6 +26,10 @@ final class WaveformView: NSView, NSDraggingSource {
     var loopB: Double = 1 { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
     var gridEnabled = false { didSet { needsDisplay = true } }
     var gridSpacing: Double = 0 { didSet { needsDisplay = true } }   // fraction 0..1 entre deux lignes
+    /// Durée du fichier (secondes, tempo appliqué) : graduations de la règle de temps.
+    var duration: Double = 0 { didSet { if oldValue != duration { needsDisplay = true } } }
+    /// Hauteur de la règle de temps, en haut de la carte ; l'onde est dessinée en dessous.
+    let rulerH: CGFloat = 18
 
     var onSeek: ((Double) -> Void)?
     var onLoopChange: ((Double, Double) -> Void)?
@@ -96,21 +100,25 @@ final class WaveformView: NSView, NSDraggingSource {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let b = bounds
-        let bg = NSBezierPath(roundedRect: b, xRadius: 12, yRadius: 12)
+        let full = bounds
+        let bg = NSBezierPath(roundedRect: full, xRadius: 12, yRadius: 12)
         UIStyle.waveFill.setFill(); bg.fill(); bg.addClip()
+        drawRuler(ctx, full)
 
+        // zone de l'onde, sous la règle
+        let b = CGRect(x: 0, y: rulerH, width: full.width, height: full.height - rulerH)
         let midY = b.midY, half = b.height / 2 - 8
         let xA = fx(loopA), xB = fx(loopB)
         let cxA = min(max(xA, 0), b.width), cxB = min(max(xB, 0), b.width)
 
-        // zones hors boucle assombries (bornées à la fenêtre visible)
+        // région A/B teintée d'accent, zones hors boucle légèrement voilées
         UIStyle.outsideLoop.setFill()
-        if cxA > 0 { ctx.fill(CGRect(x: 0, y: 0, width: cxA, height: b.height)) }
-        if cxB < b.width { ctx.fill(CGRect(x: cxB, y: 0, width: b.width - cxB, height: b.height)) }
+        if cxA > 0 { ctx.fill(CGRect(x: 0, y: b.minY, width: cxA, height: b.height)) }
+        if cxB < b.width { ctx.fill(CGRect(x: cxB, y: b.minY, width: b.width - cxB, height: b.height)) }
+        if cxB > cxA { UIStyle.waveRegion.setFill(); ctx.fill(CGRect(x: cxA, y: b.minY, width: cxB - cxA, height: b.height)) }
 
         if !isMidi {
-            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSColor.labelColor.withAlphaComponent(0.08).setFill()
             ctx.fill(CGRect(x: b.minX, y: midY - 0.5, width: b.width, height: 1))
         }
 
@@ -123,7 +131,7 @@ final class WaveformView: NSView, NSDraggingSource {
                 if x >= 0 {
                     let strong = (idx % 4 == 0)   // repère plus marqué toutes les 4 subdivisions
                     NSColor.labelColor.withAlphaComponent(strong ? 0.30 : 0.14).setFill()
-                    ctx.fill(CGRect(x: x, y: 0, width: strong ? 1 : 0.5, height: b.height))
+                    ctx.fill(CGRect(x: x, y: b.minY, width: strong ? 1 : 0.5, height: b.height))
                 }
                 idx += 1; g = Double(idx) * gridSpacing
             }
@@ -136,7 +144,7 @@ final class WaveformView: NSView, NSDraggingSource {
             let cols = max(1, Int(b.width.rounded(.up)))
             let playedX = fx(progress)
             let accent = NSColor.controlAccentColor
-            let idle = NSColor(white: 0.62, alpha: 1)
+            let idle = UIStyle.waveIdle
 
             // Enveloppes par colonne (1 pt), bornées à la fenêtre visible.
             var topMM = [CGFloat](repeating: midY, count: cols)   // min/max (contour)
@@ -196,8 +204,9 @@ final class WaveformView: NSView, NSDraggingSource {
                 let drawEnd = (end < cols && has[end]) ? end + 1 : end   // léger chevauchement (pas de trou)
                 let played = (k & 2) != 0, inLoop = (k & 1) != 0
                 let base = played ? accent : idle
-                fill(seg, drawEnd, topMM, botMM, base.withAlphaComponent(inLoop ? 0.55 : 0.32))
-                fill(seg, drawEnd, topRM, botRM, base.withAlphaComponent(inLoop ? 1.0 : 0.6),
+                // hors boucle, la partie jouée reste discrète : seule la région A/B ressort
+                fill(seg, drawEnd, topMM, botMM, base.withAlphaComponent(inLoop ? 0.55 : (played ? 0.22 : 0.4)))
+                fill(seg, drawEnd, topRM, botRM, base.withAlphaComponent(inLoop ? 1.0 : (played ? 0.4 : 0.7)),
                      played && inLoop ? playedGradient : nil)
                 seg = end
             }
@@ -207,18 +216,18 @@ final class WaveformView: NSView, NSDraggingSource {
         let accent = NSColor.controlAccentColor
         for x in [xA, xB] where x >= -4 && x <= b.width + 4 {
             accent.setFill()
-            ctx.fill(CGRect(x: x - 1, y: 0, width: 2, height: b.height))
-            NSBezierPath(roundedRect: CGRect(x: x - 4, y: 0, width: 8, height: 12), xRadius: 3, yRadius: 3).fill()
-            NSBezierPath(roundedRect: CGRect(x: x - 3, y: b.height - 8, width: 6, height: 8), xRadius: 3, yRadius: 3).fill()
+            ctx.fill(CGRect(x: x - 1, y: b.minY, width: 2, height: b.height))
+            NSBezierPath(roundedRect: CGRect(x: x - 4, y: b.minY, width: 8, height: 12), xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: CGRect(x: x - 3, y: b.maxY - 8, width: 6, height: 8), xRadius: 3, yRadius: 3).fill()
         }
 
         // barre de déplacement de la boucle (segment visible entre A et B)
         if cxB - cxA > 3 {
             accent.setFill()
-            NSBezierPath(roundedRect: CGRect(x: cxA, y: 0, width: cxB - cxA, height: 6), xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: CGRect(x: cxA, y: b.minY, width: cxB - cxA, height: 6), xRadius: 3, yRadius: 3).fill()
             let cx = (cxA + cxB) / 2                 // petits points de « grip » au centre
-            NSColor.black.withAlphaComponent(0.35).setFill()
-            for k in -1...1 { ctx.fill(CGRect(x: cx + CGFloat(k) * 4 - 0.75, y: 1.5, width: 1.5, height: 2)) }
+            NSColor.white.withAlphaComponent(0.7).setFill()
+            for k in -1...1 { ctx.fill(CGRect(x: cx + CGFloat(k) * 4 - 0.75, y: b.minY + 2, width: 1.5, height: 2)) }
         }
 
         // tête de lecture
@@ -239,8 +248,49 @@ final class WaveformView: NSView, NSDraggingSource {
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium),
                 .foregroundColor: NSColor.secondaryLabelColor]
             let sz = (s as NSString).size(withAttributes: attrs)
-            (s as NSString).draw(at: NSPoint(x: b.width - sz.width - 6, y: 4), withAttributes: attrs)
+            (s as NSString).draw(at: NSPoint(x: b.width - sz.width - 8, y: (rulerH - sz.height) / 2), withAttributes: attrs)
         }
+    }
+
+    /// Règle de temps : graduations en secondes au-dessus de l'onde (suit le zoom).
+    private func drawRuler(_ ctx: CGContext, _ b: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.06).setFill()
+        ctx.fill(CGRect(x: 0, y: rulerH - 0.5, width: b.width, height: 0.5))
+        guard duration > 0, contentW > 10 else { return }
+        let visible = span * duration                       // secondes visibles
+        let steps: [Double] = [0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
+        let minPx: CGFloat = 58
+        let step = steps.first { CGFloat($0 / visible) * contentW >= minPx } ?? 600
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            .foregroundColor: NSColor.tertiaryLabelColor]
+        let t0 = viewStart * duration
+        var k = (t0 / step).rounded(.down)
+        while true {
+            let t = k * step
+            let x = fx(t / duration)
+            if x > b.width { break }
+            if x >= contentLeft - 0.5 {
+                NSColor.labelColor.withAlphaComponent(0.14).setFill()
+                ctx.fill(CGRect(x: x, y: rulerH - 5, width: 0.5, height: 5))
+                let s = rulerLabel(t, step) as NSString
+                let sz = s.size(withAttributes: attrs)
+                if x + 3 + sz.width < b.width - 2 { s.draw(at: NSPoint(x: x + 3, y: rulerH - sz.height - 2), withAttributes: attrs) }
+            }
+            k += 1
+        }
+    }
+    private func rulerLabel(_ t: Double, _ step: Double) -> String {
+        if t < 0.0005 { return "0" }
+        if step >= 1 {
+            let s = Int(t.rounded())
+            return s >= 60 ? String(format: "%d:%02d", s / 60, s % 60) : "\(s) s"
+        }
+        let dec = step < 0.1 ? 2 : 1
+        var str = String(format: "%.\(dec)f", t)
+        if step == 0.25 || step == 0.05 || step == 0.02 || step == 0.01 { str = String(format: "%.2f", t) }
+        if Lang.isFR { str = str.replacingOccurrences(of: ".", with: ",") }
+        return str + " s"
     }
 
     /// Piano-roll : clavier vertical à gauche (touches noires / blanches), lignes de voies,
@@ -253,7 +303,7 @@ final class WaveformView: NSView, NSDraggingSource {
         let accent = NSColor.controlAccentColor
         let idle = NSColor(white: 0.62, alpha: 1)
         func isBlack(_ p: Int) -> Bool { [1, 3, 6, 8, 10].contains(((p % 12) + 12) % 12) }
-        func rowY(_ p: Int) -> CGFloat { CGFloat(pHi - p) * rowH }
+        func rowY(_ p: Int) -> CGFloat { b.minY + CGFloat(pHi - p) * rowH }
 
         // Voies : lignes noires assombries + trait d'octave à chaque Do (sur la zone des notes).
         for p in pLo...pHi {
@@ -285,7 +335,7 @@ final class WaveformView: NSView, NSDraggingSource {
 
         // Clavier vertical (par-dessus, à gauche).
         NSColor(white: 0.92, alpha: 1).setFill()
-        ctx.fill(CGRect(x: 0, y: 0, width: keyboardWidth, height: b.height))
+        ctx.fill(CGRect(x: 0, y: b.minY, width: keyboardWidth, height: b.height))
         for p in pLo...pHi {
             let y = rowY(p)
             if isBlack(p) {
@@ -296,7 +346,7 @@ final class WaveformView: NSView, NSDraggingSource {
             ctx.fill(CGRect(x: 0, y: y, width: keyboardWidth, height: 0.5))
         }
         NSColor.black.withAlphaComponent(0.28).setFill()             // bord droit du clavier
-        ctx.fill(CGRect(x: keyboardWidth - 0.5, y: 0, width: 0.5, height: b.height))
+        ctx.fill(CGRect(x: keyboardWidth - 0.5, y: b.minY, width: 0.5, height: b.height))
     }
 
     override func mouseDown(with e: NSEvent) {
@@ -305,7 +355,7 @@ final class WaveformView: NSView, NSDraggingSource {
         let xA = fx(loopA), xB = fx(loopB)
         if abs(p.x - xA) <= handleHit { drag = .handleA; updateHandles(p) }
         else if abs(p.x - xB) <= handleHit { drag = .handleB; updateHandles(p) }
-        else if p.y <= moveBandH && p.x > xA && p.x < xB {    // bande du haut → déplacer toute la boucle
+        else if p.y >= rulerH && p.y <= rulerH + moveBandH && p.x > xA && p.x < xB {    // bande du haut → déplacer toute la boucle
             drag = .region; dragStartX = p.x; dragStartA = loopA; dragStartB = loopB
             NSCursor.closedHand.set()
         }
@@ -381,7 +431,7 @@ final class WaveformView: NSView, NSDraggingSource {
         addCursorRect(CGRect(x: xA - handleHit, y: 0, width: handleHit * 2, height: bounds.height), cursor: .resizeLeftRight)
         addCursorRect(CGRect(x: xB - handleHit, y: 0, width: handleHit * 2, height: bounds.height), cursor: .resizeLeftRight)
         let innerX = xA + handleHit, innerW = (xB - handleHit) - (xA + handleHit)
-        if innerW > 2 { addCursorRect(CGRect(x: innerX, y: 0, width: innerW, height: moveBandH), cursor: .openHand) }
+        if innerW > 2 { addCursorRect(CGRect(x: innerX, y: rulerH, width: innerW, height: moveBandH), cursor: .openHand) }
     }
 
     private func seek(_ p: NSPoint) {

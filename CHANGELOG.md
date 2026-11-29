@@ -2,6 +2,20 @@
 
 All notable changes to **AudioLook**.
 
+## 1.5.1 — 2026-11-29
+- **A cleaner window, built around the player.** The top bar only shows the file name and its
+  info; the transport moves under the waveform: the time in large type, back to start, a big
+  play button and loop, then **Original** (hear the file without processing) and the volume.
+- The waveform sits on a light card (near-black in dark mode) with a **time ruler** that follows
+  the zoom. The A/B region is tinted, and a small chip shows the A and B times with **All** to
+  loop the whole file again.
+- Three tiles, **Tempo**, **Pitch** and **Grid**, show their value in large type (click it to
+  type a new one). Double-click a slider to reset it. The source tempo and the number of beats
+  are still editable in the Tempo tile.
+- The **MIDI keyboard** settings are in a strip at the bottom of the window.
+- **Window opacity** moves to the menu bar icon's menu, and is remembered.
+- The window is 720 × 560 by default.
+
 ## 1.5.0 — 2026-11-28
 - **A new, more modern window.** The file name and the transport (Whole loop, loop, play, time)
   move into a unified toolbar, and the window background is translucent, in light and dark mode.
