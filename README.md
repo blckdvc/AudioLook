@@ -106,9 +106,12 @@ together, like on an MPC.
   for as long as the key is held. In both modes, **releasing the key stops the sound**.
 - Up to 16 notes at once, **velocity** sets the level, **pitch bend** ±2 semitones, and the
   **sustain pedal** holds released notes.
-- Every connected MIDI keyboard or controller is used. AudioLook also shows up as a MIDI port
-  called **“AudioLook”**: pick it as the MIDI output of a track in Logic (or any DAW) to play the
-  sample from that track.
+- **Choose the MIDI input** from the menu bar icon: **MIDI Input** lists the connected keyboards
+  and controllers. By default all of them are used; tick one or more to listen only to those
+  (untick them all to go back to **All Inputs**). **MIDI Channel** keeps every channel (Omni) or
+  only one, 1 to 16. Both choices are remembered.
+- AudioLook also shows up as a MIDI port called **“AudioLook”**: pick it as the MIDI output of a
+  track in Logic (or any DAW) to play the sample from that track. This port is always listened to.
 - The **playhead follows the note**: while a note sounds, the playhead and the time counter track
   it through the A/B region at the speed of the note (twice as fast an octave up). With several
   notes held it follows the last one played, then goes back to the transport position.
@@ -155,7 +158,7 @@ Src/
   PlayerViewController.swift UI (waveform, controls, export)
   LoopPlayer.swift          A/B loop playback, fades, re-render
   SamplerVoices.swift       polyphonic sampler played from MIDI (varispeed, A/B region)
-  MidiInput.swift           CoreMIDI input: all sources + virtual “AudioLook” port
+  MidiInput.swift           CoreMIDI input: chosen sources and channel + virtual “AudioLook” port
   SampleProcessor.swift     file read + Signalsmith render + WAV export
   BPMDetector.swift         tempo detection (RMS envelope + autocorrelation)
   WaveformView.swift        waveform + A/B handles + magnetic grid

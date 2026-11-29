@@ -1,7 +1,7 @@
 import Cocoa
 import Carbon.HIToolbox
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windowController: NSWindowController?
     private var vc: PlayerViewController?
     private var statusItem: NSStatusItem?
@@ -63,6 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         opacity.submenu = sub
         menu.addItem(opacity)
+        // Entrée MIDI : quelles entrées écouter, et sur quel canal (menus reconstruits à l'ouverture)
+        let midiIn = NSMenuItem(title: Lang.t("MIDI Input", "Entrée MIDI"), action: nil, keyEquivalent: "")
+        midiInputMenu.delegate = self; midiIn.submenu = midiInputMenu
+        menu.addItem(midiIn)
+        let midiCh = NSMenuItem(title: Lang.t("MIDI Channel", "Canal MIDI"), action: nil, keyEquivalent: "")
+        midiChannelMenu.delegate = self; midiCh.submenu = midiChannelMenu
+        menu.addItem(midiCh)
         menu.addItem(.separator())
         menu.addItem(withTitle: Lang.t("Check for Updates…", "Rechercher les mises à jour…"), action: #selector(checkForUpdates), keyEquivalent: "")
         let auto = NSMenuItem(title: Lang.t("Check Automatically", "Vérifier automatiquement"), action: #selector(toggleAutoUpdate), keyEquivalent: "")
@@ -77,6 +84,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         statusItem = item
     }
+
+    // MARK: Entrée MIDI
+
+    private let midiInputMenu = NSMenu()
+    private let midiChannelMenu = NSMenu()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if menu === midiInputMenu {
+            let all = MidiSettings.allSources, chosen = Set(MidiSettings.chosenSources)
+            let allItem = NSMenuItem(title: Lang.t("All Inputs", "Toutes les entrées"), action: #selector(chooseAllMidiInputs), keyEquivalent: "")
+            allItem.target = self; allItem.state = all ? .on : .off
+            menu.addItem(allItem)
+            menu.addItem(.separator())
+            let sources = MidiSettings.availableSources()
+            if sources.isEmpty {
+                let none = NSMenuItem(title: Lang.t("No MIDI device connected", "Aucun appareil MIDI branché"), action: nil, keyEquivalent: "")
+                none.isEnabled = false; menu.addItem(none)
+            }
+            for src in sources {
+                let i = NSMenuItem(title: src.name, action: #selector(toggleMidiInput(_:)), keyEquivalent: "")
+                i.target = self; i.tag = Int(src.id)
+                i.state = all ? .mixed : (chosen.contains(src.id) ? .on : .off)
+                menu.addItem(i)
+            }
+            menu.addItem(.separator())
+            let port = NSMenuItem(title: Lang.t("“AudioLook” port (from a DAW) is always on", "Port « AudioLook » (depuis un DAW) toujours actif"), action: nil, keyEquivalent: "")
+            port.isEnabled = false; menu.addItem(port)
+        } else if menu === midiChannelMenu {
+            let ch = MidiSettings.channel
+            for c in 0...16 {
+                let title = c == 0 ? Lang.t("All Channels (Omni)", "Tous les canaux (omni)") : Lang.t("Channel \(c)", "Canal \(c)")
+                let i = NSMenuItem(title: title, action: #selector(chooseMidiChannel(_:)), keyEquivalent: "")
+                i.target = self; i.tag = c; i.state = c == ch ? .on : .off
+                menu.addItem(i)
+                if c == 0 { menu.addItem(.separator()) }
+            }
+        }
+    }
+
+    @objc private func chooseAllMidiInputs() { MidiSettings.allSources = true }
+
+    /// Cocher une entrée passe en mode « entrées choisies » ; la décocher la retire.
+    /// Si plus aucune entrée n'est cochée, on revient à « Toutes les entrées ».
+    @objc private func toggleMidiInput(_ sender: NSMenuItem) {
+        let id = Int32(truncatingIfNeeded: sender.tag)
+        var chosen = MidiSettings.allSources ? [] : MidiSettings.chosenSources
+        if let k = chosen.firstIndex(of: id) { chosen.remove(at: k) } else { chosen.append(id) }
+        MidiSettings.chosenSources = chosen
+        MidiSettings.allSources = chosen.isEmpty
+    }
+
+    @objc private func chooseMidiChannel(_ sender: NSMenuItem) { MidiSettings.channel = sender.tag }
 
     @objc private func setOpacity(_ sender: NSMenuItem) {
         windowOpacity = Double(sender.tag) / 100
