@@ -151,9 +151,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         }
         // petites valeurs éditables (tempo d'origine, nombre de temps)
         for v in [srcBPMField, beatsField] {
-            v.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold); v.alignment = .center; v.height = 18
+            v.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold); v.alignment = .right; v.height = 18
             v.setContentHuggingPriority(.required, for: .horizontal)
-            v.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            v.widthAnchor.constraint(equalToConstant: 28).isActive = true
         }
         srcBPMField.toolTip = Lang.t("Detected (source) tempo · click to edit", "Tempo détecté (d'origine) · cliquez pour le corriger")
         tgtField.toolTip = Lang.t("Target tempo", "Tempo cible")
@@ -529,7 +529,6 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         gridValue.stringValue = titles[max(0, min(gridSegment.selectedSegment, titles.count - 1))]
         let on = gridToggle.state == .on
         gridUnit.stringValue = on ? Lang.t("snapped", "aimantée") : Lang.t("free", "libre")
-        gridValue.textColor = on ? .labelColor : .secondaryLabelColor
     }
     private func updateGrid() {
         // segments 1/16 · 1/8 · 1/4 · mesure = les 4 dernières divisions de gridDivs

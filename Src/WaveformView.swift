@@ -204,8 +204,9 @@ final class WaveformView: NSView, NSDraggingSource {
                 let drawEnd = (end < cols && has[end]) ? end + 1 : end   // léger chevauchement (pas de trou)
                 let played = (k & 2) != 0, inLoop = (k & 1) != 0
                 let base = played ? accent : idle
-                fill(seg, drawEnd, topMM, botMM, base.withAlphaComponent(inLoop ? 0.55 : 0.4))
-                fill(seg, drawEnd, topRM, botRM, base.withAlphaComponent(inLoop ? 1.0 : 0.7),
+                // hors boucle, la partie jouée reste discrète : seule la région A/B ressort
+                fill(seg, drawEnd, topMM, botMM, base.withAlphaComponent(inLoop ? 0.55 : (played ? 0.22 : 0.4)))
+                fill(seg, drawEnd, topRM, botRM, base.withAlphaComponent(inLoop ? 1.0 : (played ? 0.4 : 0.7)),
                      played && inLoop ? playedGradient : nil)
                 seg = end
             }
