@@ -5,19 +5,22 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private let waveform = WaveformView()
     private let titleLabel = NSTextField(labelWithString: Lang.t("No file", "Aucun fichier"))
     private let infoLabel = NSTextField(labelWithString: "")
-    private let timeLabel = NSTextField(labelWithString: "0:00.0 / 0:00.0")
-    private let playButton = NSButton()
-    private let loopButton = NSButton()
-    private let fullButton = NSButton()
+    private let timeLabel = NSTextField(labelWithString: "0:00.0")
+    private let backButton = RoundButton()
+    private let playButton = RoundButton()
+    private let loopButton = RoundButton()
+    private let wholeButton = RoundButton()          // « Tout » dans la pastille A/B
+    private let chipA = NSTextField(labelWithString: "0:00.00")
+    private let chipB = NSTextField(labelWithString: "0:00.00")
 
-    private let volSlider = NSSlider()
-    private let pitchSlider = NSSlider()
-    private let volValue = ValueField()
+    private let volSlider = ResetSlider()
+    private let pitchSlider = ResetSlider()
     private let pitchValue = ValueField()
+    private let pitchUnit = NSTextField(labelWithString: Lang.t("semitones", "demi-tons"))
 
     // Tempo (remplace la vitesse %)
     private let srcBPMField = ValueField()      // BPM détecté / source (éditable)
-    private let tgtSlider = NSSlider()           // BPM cible
+    private let tgtSlider = ResetSlider()        // BPM cible
     private let tgtField = ValueField()
     private var sourceBPM: Double = 120
     private var targetBPM: Double = 120
@@ -26,14 +29,12 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     // Grille
     private let gridToggle = NSSwitch()
     private let gridSegment = NSSegmentedControl()
-    private let midiDot = NSView()                   // pastille d'état du MIDI (pied de fenêtre)
+    private let gridValue = NSTextField(labelWithString: "1/4")
+    private let gridUnit = NSTextField(labelWithString: "")
+    private let midiDot = NSView()                   // pastille d'état du MIDI
     private let beatsField = ValueField()
 
-    // Opacité
-    private let opSlider = NSSlider()
-    private let opValue = NSTextField(labelWithString: "100 %")
-
-    private let bypassToggle = NSSwitch()
+    private let bypassButton = RoundButton()         // « Original » : écouter sans traitement
 
     // Clavier MIDI → sampler (mode varispeed : la note de base joue l'échantillon tel quel)
     private let midiToggle = NSSwitch()
@@ -63,78 +64,136 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
 
     override func loadView() {
         // Fond translucide (matériau système) : la fenêtre prend la couleur du bureau, en clair comme en sombre.
-        let root = GlassView(frame: NSRect(x: 0, y: 0, width: 720, height: 520))
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold); titleLabel.lineBreakMode = .byTruncatingMiddle
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        infoLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular); infoLabel.textColor = .secondaryLabelColor
+        // Barre du haut : seulement le titre (nom du fichier) et le sous-titre (infos) natifs de la fenêtre.
+        let root = GlassView(frame: NSRect(x: 0, y: 0, width: 720, height: 560))
+        titleLabel.lineBreakMode = .byTruncatingMiddle
         infoLabel.lineBreakMode = .byTruncatingTail
-        infoLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium); timeLabel.textColor = .secondaryLabelColor
-        timeLabel.alignment = .right
 
-        // Transport (dans la barre d'outils) : lecture = pastille ronde à la couleur d'accent
-        configure(playButton, "play.fill", #selector(togglePlay))
-        playButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
-        playButton.contentTintColor = .white
-        playButton.wantsLayer = true; playButton.layer?.cornerRadius = 15
-        playButton.toolTip = Lang.t("Play / pause (space)", "Lecture / pause (espace)")
-        configure(loopButton, "repeat", #selector(toggleLoop)); loopButton.setButtonType(.toggle); loopButton.state = .on
-        loopButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        loopButton.wantsLayer = true; loopButton.layer?.cornerRadius = 7
-        loopButton.toolTip = Lang.t("Loop (L)", "Boucle (L)")
-        // « Boucle entière » : pastille discrète, sans bordure (comme la maquette)
-        fullButton.title = Lang.t("Whole loop", "Boucle entière"); fullButton.isBordered = false
-        fullButton.bezelStyle = .regularSquare; fullButton.font = .systemFont(ofSize: 11, weight: .medium)
-        fullButton.contentTintColor = .labelColor
-        fullButton.target = self; fullButton.action = #selector(resetLoop)
-        fullButton.wantsLayer = true; fullButton.layer?.cornerRadius = 11
-        fullButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        fullButton.widthAnchor.constraint(equalToConstant: fullButton.intrinsicContentSize.width + 22).isActive = true
-        timeLabel.widthAnchor.constraint(equalToConstant: 118).isActive = true
-
+        // ── Forme d'onde : carte claire, règle de temps, pastille A/B posée dessus
         waveform.onSeek = { [weak self] f in self?.active.seek(toGlobal: f); self?.refresh() }
         waveform.onLoopChange = { [weak self] a, b in self?.active.setLoopRegion(a: a, b: b); self?.refresh() }
         waveform.provideURL = { [weak self] in self?.exportURL() }   // glisser la forme d'onde = exporter
         waveform.onSpace = { [weak self] in self?.togglePlay() }      // barre d'espace → lecture / pause
+        waveform.toolTip = Lang.t("Drag the waveform to a DAW / Finder · click to seek · drag A/B to set the loop · scroll to zoom (⇧ to pan)",
+                                  "Glissez l'onde vers un DAW / le Finder · clic : se positionner · A/B : bornes de la boucle · molette : zoom (⇧ : défiler)")
+        let waveCard = SurfaceView(fill: UIStyle.waveFill)
+        waveform.translatesAutoresizingMaskIntoConstraints = false
+        waveCard.addSubview(waveform)
+        let chip = makeLoopChip()
+        waveCard.addSubview(chip)
+        NSLayoutConstraint.activate([
+            waveform.leadingAnchor.constraint(equalTo: waveCard.leadingAnchor),
+            waveform.trailingAnchor.constraint(equalTo: waveCard.trailingAnchor),
+            waveform.topAnchor.constraint(equalTo: waveCard.topAnchor),
+            waveform.bottomAnchor.constraint(equalTo: waveCard.bottomAnchor),
+            chip.leadingAnchor.constraint(equalTo: waveCard.leadingAnchor, constant: 10),
+            chip.bottomAnchor.constraint(equalTo: waveCard.bottomAnchor, constant: -12),
+        ])
 
+        // ── Transport sous l'onde : temps à gauche · retour, lecture, boucle au centre · Original et volume à droite
+        timeLabel.lineBreakMode = .byClipping
+        timeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        configureRound(backButton, "backward.end.fill", #selector(backToStart), size: 34, point: 13)
+        backButton.toolTip = Lang.t("Back to the start of the loop", "Retour au début de la boucle")
+        configureRound(playButton, "play.fill", #selector(togglePlay), size: 46, point: 18)
+        playButton.contentTintColor = .white; playButton.glow = true
+        playButton.toolTip = Lang.t("Play / pause (space)", "Lecture / pause (espace)")
+        configureRound(loopButton, "repeat", #selector(toggleLoop), size: 34, point: 14)
+        loopButton.setButtonType(.toggle); loopButton.state = .on
+        loopButton.toolTip = Lang.t("Loop (L)", "Boucle (L)")
+        let center = hstack([backButton, playButton, loopButton], 14); center.alignment = .centerY
 
-        // Curseurs : ils prennent la largeur disponible de leur carte
-        volSlider.minValue = 0; volSlider.maxValue = 1; volSlider.doubleValue = 1; volSlider.target = self; volSlider.action = #selector(volChanged)
-        pitchSlider.minValue = -24; pitchSlider.maxValue = 24; pitchSlider.doubleValue = 0; pitchSlider.target = self; pitchSlider.action = #selector(pitchChanged)
-        tgtSlider.minValue = 40; tgtSlider.maxValue = 220; tgtSlider.doubleValue = 120; tgtSlider.target = self; tgtSlider.action = #selector(tgtSliderChanged)
-        for sl in [volSlider, pitchSlider, tgtSlider] {
-            sl.controlSize = .small
-            sl.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            sl.widthAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
-        }
+        bypassButton.setButtonType(.pushOnPushOff); bypassButton.isBordered = false
+        bypassButton.bezelStyle = .regularSquare
+        bypassButton.target = self; bypassButton.action = #selector(toggleBypass)
+        bypassButton.radius = 7
+        bypassButton.attributedTitle = NSAttributedString(string: "Original", attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)])
+        bypassButton.toolTip = Lang.t("Hear the original file, without pitch or tempo changes", "Écouter le fichier d'origine, sans hauteur ni tempo")
+        let bypassW = bypassButton.attributedTitle.size().width
+        bypassButton.widthAnchor.constraint(equalToConstant: ceil(bypassW) + 24).isActive = true
+        bypassButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        volSlider.minValue = 0; volSlider.maxValue = 1; volSlider.doubleValue = 1
+        volSlider.target = self; volSlider.action = #selector(volChanged); volSlider.controlSize = .small
+        volSlider.onReset = { [weak self] in self?.resetVol() }
+        volSlider.toolTip = Lang.t("Volume · double-click to reset", "Volume · double-clic pour revenir à 100 %")
+        volSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        let volIcon = icon("speaker.wave.2.fill", 12)
+        let right = hstack([flex(), bypassButton, spacer(4), volIcon, volSlider], 8); right.alignment = .centerY
+        let left = hstack([timeLabel, flex()], 0); left.alignment = .centerY
+        let transport = hstack([left, center, right], 12); transport.alignment = .centerY
+        transport.distribution = .fill
+        transport.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        center.setHuggingPriority(.required, for: .horizontal)
+        for s in [left, right] { s.setHuggingPriority(.defaultLow, for: .horizontal) }
+        left.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
+        transport.heightAnchor.constraint(equalToConstant: 50).isActive = true
 
-        volValue.target = self; volValue.action = #selector(volFieldEdited)
+        // ── Trois tuiles : Tempo · Hauteur · Grille (valeur en grand, curseur, légende)
+        tgtSlider.minValue = 40; tgtSlider.maxValue = 220; tgtSlider.doubleValue = 120
+        tgtSlider.target = self; tgtSlider.action = #selector(tgtSliderChanged)
+        tgtSlider.onReset = { [weak self] in self?.resetTempo() }
+        tgtSlider.toolTip = Lang.t("Target tempo · double-click to go back to the original tempo", "Tempo cible · double-clic pour revenir au tempo d'origine")
+        pitchSlider.minValue = -24; pitchSlider.maxValue = 24; pitchSlider.doubleValue = 0
+        pitchSlider.target = self; pitchSlider.action = #selector(pitchChanged)
+        pitchSlider.onReset = { [weak self] in self?.resetPitch() }
+        pitchSlider.toolTip = Lang.t("Transposition · double-click to reset", "Transposition · double-clic pour revenir à 0")
+        for sl in [pitchSlider, tgtSlider] { sl.controlSize = .small }
+
         pitchValue.target = self; pitchValue.action = #selector(pitchFieldEdited)
         srcBPMField.target = self; srcBPMField.action = #selector(srcBPMEdited)
         tgtField.target = self; tgtField.action = #selector(tgtFieldEdited)
         beatsField.target = self; beatsField.action = #selector(beatsEdited)
-        for v in [volValue, pitchValue, srcBPMField, tgtField, beatsField] {
-            v.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold); v.alignment = .right
+        // grandes valeurs des tuiles (éditables au clavier)
+        for v in [tgtField, pitchValue] {
+            v.font = .systemFont(ofSize: 26, weight: .semibold); v.alignment = .left; v.height = 32
             v.setContentHuggingPriority(.required, for: .horizontal)
+            v.fitWidth(minimum: 40)
         }
-        for v in [volValue, pitchValue, tgtField] { v.widthAnchor.constraint(equalToConstant: 56).isActive = true }
-        srcBPMField.widthAnchor.constraint(equalToConstant: 46).isActive = true
-        beatsField.widthAnchor.constraint(equalToConstant: 40).isActive = true
-        srcBPMField.toolTip = Lang.t("Detected (source) tempo", "Tempo détecté (d'origine)")
+        // petites valeurs éditables (tempo d'origine, nombre de temps)
+        for v in [srcBPMField, beatsField] {
+            v.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold); v.alignment = .center; v.height = 18
+            v.setContentHuggingPriority(.required, for: .horizontal)
+            v.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        }
+        srcBPMField.toolTip = Lang.t("Detected (source) tempo · click to edit", "Tempo détecté (d'origine) · cliquez pour le corriger")
         tgtField.toolTip = Lang.t("Target tempo", "Tempo cible")
+        pitchValue.toolTip = Lang.t("Transposition in semitones", "Transposition en demi-tons")
         beatsField.toolTip = Lang.t("Number of beats in the loop (adjusts the source BPM)", "Nombre de temps de la boucle (ajuste le BPM d'origine)")
 
-        // Grille
+        let tempoTile = tile(
+            header: [tileTitle(Lang.t("Tempo", "Tempo")), flex(), unitLabel(Lang.t("original", "d'origine")), srcBPMField],
+            value: [tgtField, unitLabel("BPM", 12)],
+            control: tgtSlider,
+            caption: [beatsField, unitLabel(Lang.t("beats · double-click to reset", "temps · double-clic pour revenir"))],
+            fitsContent: true)
+        let pitchTile = tile(
+            header: [tileTitle(Lang.t("Pitch", "Hauteur")), flex(), unitLabel("−24 … +24")],
+            value: [pitchValue, pitchUnit],
+            control: pitchSlider,
+            caption: [unitLabel(Lang.t("tempo preserved", "tempo conservé"))])
+
         gridToggle.target = self; gridToggle.action = #selector(gridChanged); gridToggle.controlSize = .mini
         gridToggle.setAccessibilityLabel(Lang.t("Snap", "Aimanter"))
-        let gridTitles = ["1/16", "1/8", "1/4", Lang.t("Bar", "Mesure")]
+        gridToggle.toolTip = Lang.t("Snap the A/B handles to the grid", "Aimanter les poignées A/B à la grille")
+        let gridTitles = ["1/16", "1/8", "1/4", Lang.t("Bar", "Mes.")]
         gridSegment.segmentCount = gridTitles.count
         for (i, t) in gridTitles.enumerated() { gridSegment.setLabel(t, forSegment: i) }
         gridSegment.trackingMode = .selectOne; gridSegment.selectedSegment = 2
         gridSegment.segmentStyle = .automatic; gridSegment.controlSize = .small; gridSegment.font = .systemFont(ofSize: 11)
         gridSegment.target = self; gridSegment.action = #selector(gridChanged)
+        gridSegment.segmentDistribution = .fillEqually
+        gridValue.font = .systemFont(ofSize: 26, weight: .semibold)
+        gridValue.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let gridTile = tile(
+            header: [tileTitle(Lang.t("Grid", "Grille")), flex(), gridToggle],
+            value: [gridValue, gridUnit],
+            control: gridSegment,
+            caption: [])
+        let tiles = hstack([tempoTile, pitchTile, gridTile], 10)
+        tiles.distribution = .fillEqually; tiles.alignment = .top
+        for t in [pitchTile, gridTile] { t.heightAnchor.constraint(equalTo: tempoTile.heightAnchor).isActive = true }
 
-        // Clavier MIDI → sampler : activer · note de base · mode (une fois / boucle A/B)
+        // ── Bande MIDI : clavier · note de base · mode · état · interrupteur
         let d = UserDefaults.standard
         midiToggle.state = (d.object(forKey: midiEnabledKey) as? Bool ?? true) ? .on : .off
         midiToggle.target = self; midiToggle.action = #selector(midiToggleChanged); midiToggle.controlSize = .mini
@@ -145,148 +204,180 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         // (en démonstration, la note de base est toujours C3 : les réglages réels ne sont ni lus ni modifiés)
         rootNote = DemoData.isEnabled ? 60 : max(0, min(127, d.object(forKey: midiRootKey) as? Int ?? 60))
         rootField.stringValue = Self.noteName(rootNote)
-        rootField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold); rootField.alignment = .center
+        rootField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold); rootField.alignment = .center
         rootField.setContentHuggingPriority(.required, for: .horizontal)
         rootField.widthAnchor.constraint(equalToConstant: 40).isActive = true
         rootField.target = self; rootField.action = #selector(rootFieldEdited)
         rootField.toolTip = Lang.t("Root note: plays the sample as you hear it (current pitch and tempo). Type a note (C3, F#2, Bb1) or a MIDI number (60), or click here and play a key.",
-                                   "Note de base : joue l'échantillon tel que vous l'entendez (pitch et tempo actuels). Tapez une note (C3, F#2, Bb1) ou un numéro MIDI (60), ou cliquez ici et jouez une touche.")
+                                   "Note de base : joue l'échantillon tel que vous l'entendez (hauteur et tempo actuels). Tapez une note (C3, F#2, Bb1) ou un numéro MIDI (60), ou cliquez ici et jouez une touche.")
+        let rootChip = SurfaceView(fill: UIStyle.surface, radius: 6, bordered: true, shadowed: false)
+        rootChip.translatesAutoresizingMaskIntoConstraints = false
+        rootField.translatesAutoresizingMaskIntoConstraints = false
+        rootChip.addSubview(rootField)
+        NSLayoutConstraint.activate([
+            rootField.leadingAnchor.constraint(equalTo: rootChip.leadingAnchor, constant: 2),
+            rootField.trailingAnchor.constraint(equalTo: rootChip.trailingAnchor, constant: -2),
+            rootField.centerYAnchor.constraint(equalTo: rootChip.centerYAnchor),
+            rootChip.heightAnchor.constraint(equalToConstant: 22),
+        ])
         midiModePopup.addItems(withTitles: [Lang.t("Play once", "Jouer une fois"), Lang.t("Loop A/B while held", "Boucler A/B tant que tenu")])
         midiModePopup.selectItem(at: d.bool(forKey: midiLoopKey) ? 1 : 0)
         midiModePopup.controlSize = .small; midiModePopup.font = .systemFont(ofSize: 11)
         midiModePopup.target = self; midiModePopup.action = #selector(midiSettingsChanged)
         midiModePopup.toolTip = Lang.t("Releasing the key stops the sound in both modes", "Relâcher la touche coupe le son dans les deux modes")
         midiModePopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        midiModePopup.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        midiStatus.font = .systemFont(ofSize: 11); midiStatus.textColor = .secondaryLabelColor
+        midiStatus.font = .systemFont(ofSize: 11.5); midiStatus.textColor = .secondaryLabelColor
         midiStatus.lineBreakMode = .byTruncatingTail
         midiStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        // tempo cible ← tempo d'origine (détecté, modifiable)
-        let arrowLabel = unitLabel("←")
-        srcBPMField.textColor = .secondaryLabelColor
-        srcBPMField.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        // Carte « son » : Tempo · Pitch · Volume (icône · libellé · curseur · valeur · ↺)
-        let soundCard = CardView(rows: [
-            row([icon("metronome.fill"), rowLabel(Lang.t("Tempo", "Tempo")), tgtSlider, tgtField, arrowLabel, srcBPMField, resetBtn(#selector(resetTempo))]),
-            row([icon("tuningfork"), rowLabel(Lang.t("Pitch", "Pitch")), pitchSlider, pitchValue, resetBtn(#selector(resetPitch))]),
-            row([icon("speaker.wave.2.fill"), rowLabel(Lang.t("Volume", "Volume")), volSlider, volValue, resetBtn(#selector(resetVol))]),
+        midiDot.wantsLayer = true; midiDot.layer?.cornerRadius = 3.5
+        midiDot.widthAnchor.constraint(equalToConstant: 7).isActive = true
+        midiDot.heightAnchor.constraint(equalToConstant: 7).isActive = true
+        let midiTitle = NSTextField(labelWithString: Lang.t("MIDI keyboard", "Clavier MIDI"))
+        midiTitle.font = .systemFont(ofSize: 12, weight: .semibold)
+        midiTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let midiRow = hstack([icon("pianokeys", 13), midiTitle, rootChip, midiModePopup, flex(), midiDot, midiStatus, midiToggle], 10)
+        midiRow.alignment = .centerY
+        midiRow.setCustomSpacing(6, after: midiDot)
+        let midiStrip = SurfaceView(fill: UIStyle.surface2, radius: 10, bordered: false, shadowed: false)
+        midiRow.translatesAutoresizingMaskIntoConstraints = false
+        midiStrip.addSubview(midiRow)
+        NSLayoutConstraint.activate([
+            midiRow.leadingAnchor.constraint(equalTo: midiStrip.leadingAnchor, constant: 12),
+            midiRow.trailingAnchor.constraint(equalTo: midiStrip.trailingAnchor, constant: -12),
+            midiRow.centerYAnchor.constraint(equalTo: midiStrip.centerYAnchor),
+            midiStrip.heightAnchor.constraint(equalToConstant: 38),
         ])
-        // Carte « grille et MIDI » : Aimanter · tempo d'origine et nombre de temps · clavier MIDI
-        let gridCard = CardView(rows: [
-            row([icon("grid"), rowLabel(Lang.t("Snap", "Aimanter"), 86), gridSegment, gridSpacer(), gridToggle]),
-            row([icon("metronome"), rowLabel(Lang.t("Length", "Durée"), 86), NSView(), beatsField, unitLabel(Lang.t("beats", "temps"))]),
-            row([icon("pianokeys"), rowLabel(Lang.t("MIDI keyboard", "Clavier MIDI"), 86), rootField, midiModePopup, gridSpacer(), midiToggle]),
-        ])
-        soundCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        gridCard.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let cards = hstack([soundCard, gridCard], 12)
-        cards.alignment = .top; cards.distribution = .fill
-        soundCard.widthAnchor.constraint(greaterThanOrEqualTo: gridCard.widthAnchor, multiplier: 0.9).isActive = true
 
-        // Pied : état MIDI · bypass · transparence de la fenêtre
-        bypassToggle.target = self; bypassToggle.action = #selector(toggleBypass); bypassToggle.controlSize = .mini
-        bypassToggle.setAccessibilityLabel(Lang.t("Bypass processing", "Désactiver le traitement"))
-        let bypassLabel = label(Lang.t("Bypass", "Sans traitement"))
-        bypassLabel.toolTip = Lang.t("Hear the original file, without pitch or tempo changes", "Écouter le fichier d'origine, sans pitch ni tempo")
-        opSlider.minValue = 0.35; opSlider.maxValue = 1; opSlider.doubleValue = 1
-        opSlider.controlSize = .mini; opSlider.target = self; opSlider.action = #selector(opChanged)
-        opSlider.setContentHuggingPriority(.required, for: .horizontal)
-        opSlider.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        opValue.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium); opValue.textColor = .secondaryLabelColor
-        opValue.setContentHuggingPriority(.required, for: .horizontal)
-        opValue.widthAnchor.constraint(equalToConstant: 38).isActive = true
-        let opIcon = icon("circle.lefthalf.filled"); opIcon.toolTip = Lang.t("Window transparency", "Transparence de la fenêtre")
-        midiDot.wantsLayer = true; midiDot.layer?.cornerRadius = 3
-        midiDot.widthAnchor.constraint(equalToConstant: 6).isActive = true
-        midiDot.heightAnchor.constraint(equalToConstant: 6).isActive = true
-        let dragIcon = icon("square.and.arrow.up")
-        let dragShort = label(Lang.t("Drag to a DAW", "Glissez vers un DAW"))
-        for v in [dragIcon, dragShort] as [NSView] {
-            v.toolTip = Lang.t("Drag the waveform to a DAW / Finder · click to seek · scroll to zoom (⇧ to pan)",
-                               "Glissez la forme d'onde vers un DAW / Finder · clic pour vous positionner · molette : zoom (⇧ : défiler)")
-        }
-        let footer = hstack([midiDot, midiStatus, NSView(), bypassToggle, bypassLabel, spacer(8), opIcon, opSlider, opValue, spacer(8), dragIcon, dragShort], 6)
-
-        let stack = NSStackView(views: [waveform, cards, footer])
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
-        stack.setCustomSpacing(14, after: waveform)
+        // ── Empilement
+        let stack = NSStackView(views: [waveCard, transport, tiles, midiStrip])
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10; stack.distribution = .fill
+        stack.setCustomSpacing(6, after: waveCard)
+        stack.setCustomSpacing(8, after: transport)
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
-        waveform.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            // sous la barre d'outils (la fenêtre a un contenu pleine hauteur)
-            stack.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-            waveform.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            cards.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            footer.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            waveform.heightAnchor.constraint(greaterThanOrEqualToConstant: 150),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            // sous la barre de titre (la fenêtre a un contenu pleine hauteur)
+            stack.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            waveCard.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            transport.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            tiles.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            midiStrip.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            waveCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 150),
         ])
-        waveform.setContentHuggingPriority(.defaultLow, for: .vertical)
+        stack.setHuggingPriority(.defaultLow, for: .vertical)
+        waveCard.setContentHuggingPriority(.defaultLow, for: .vertical)
+        for v in [transport, tiles, midiStrip] as [NSView] { v.setContentHuggingPriority(.required, for: .vertical) }
         view = root
+        updateGridLabel()
     }
 
     // Helpers UI
-    private func icon(_ s: String) -> NSImageView {
+    private func icon(_ s: String, _ size: CGFloat = 11) -> NSImageView {
         let v = NSImageView(image: sym(s)); v.contentTintColor = .secondaryLabelColor
-        v.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-        v.widthAnchor.constraint(equalToConstant: 16).isActive = true; return v
+        v.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
+        v.setContentHuggingPriority(.required, for: .horizontal)
+        return v
     }
-    private func label(_ s: String) -> NSTextField {
-        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: 11); l.textColor = .secondaryLabelColor; return l
-    }
-    /// Libellé d'une rangée de carte (largeur fixe : les contrôles s'alignent d'une rangée à l'autre).
-    private func rowLabel(_ s: String, _ w: CGFloat = 58) -> NSTextField {
-        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: 12); l.textColor = .secondaryLabelColor
-        l.lineBreakMode = .byTruncatingTail
-        l.widthAnchor.constraint(equalToConstant: w).isActive = true; return l
+    private func tileTitle(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: 11.5, weight: .medium); l.textColor = .secondaryLabelColor; return l
     }
     /// Petite unité grise à côté d'une valeur (« temps », « BPM »).
-    private func unitLabel(_ s: String) -> NSTextField {
-        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: 11); l.textColor = .tertiaryLabelColor; return l
+    private func unitLabel(_ s: String, _ size: CGFloat = 11) -> NSTextField {
+        let l = NSTextField(labelWithString: s); l.font = .systemFont(ofSize: size, weight: size > 11 ? .medium : .regular)
+        l.textColor = size > 11 ? .secondaryLabelColor : .tertiaryLabelColor
+        l.lineBreakMode = .byTruncatingTail
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return l
     }
-    private func row(_ v: [NSView]) -> NSStackView {
-        let s = hstack(v, 8); s.alignment = .centerY; return s
+    /// Espace extensible dans une rangée (s'étire avant tout autre élément).
+    private func flex() -> NSView {
+        let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal)
+        v.setContentCompressionResistancePriority(.init(1), for: .horizontal); return v
     }
     private func spacer(_ w: CGFloat) -> NSView {
         let v = NSView(); v.widthAnchor.constraint(equalToConstant: w).isActive = true; return v
     }
-    private func gridSpacer() -> NSView {
-        let v = NSView(); v.widthAnchor.constraint(greaterThanOrEqualToConstant: 2).isActive = true; return v
-    }
-    private func resetBtn(_ action: Selector) -> NSButton {
-        let r = NSButton(title: "", image: sym("arrow.counterclockwise"), target: self, action: action)
-        r.isBordered = false; r.imagePosition = .imageOnly; r.contentTintColor = .tertiaryLabelColor
-        r.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-        r.toolTip = Lang.t("Reset", "Réinitialiser")
-        r.widthAnchor.constraint(equalToConstant: 18).isActive = true; return r
-    }
     private func hstack(_ v: [NSView], _ sp: CGFloat = 8) -> NSStackView {
         let s = NSStackView(views: v); s.orientation = .horizontal; s.spacing = sp; return s
     }
-    private func vstack(_ v: [NSView], _ sp: CGFloat = 8) -> NSStackView {
-        let s = NSStackView(views: v); s.orientation = .vertical; s.spacing = sp; s.alignment = .leading; return s
+    /// Tuile de réglage : en-tête, grande valeur, contrôle sur toute la largeur, légende.
+    /// `fitsContent` : la tuile prend la hauteur de son contenu (les autres s'alignent sur elle).
+    private func tile(header: [NSView], value: [NSView], control: NSView, caption: [NSView], fitsContent: Bool = false) -> NSView {
+        let h = hstack(header, 6); h.alignment = .centerY
+        h.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        let v = hstack(value, 4); v.alignment = .lastBaseline
+        var rows: [NSView] = [h, v, control]
+        if !caption.isEmpty { let c = hstack(caption, 3); c.alignment = .centerY; rows.append(c) }
+        let col = NSStackView(views: rows); col.orientation = .vertical; col.alignment = .leading; col.spacing = 7
+        col.setCustomSpacing(4, after: h)
+        col.translatesAutoresizingMaskIntoConstraints = false
+        let t = SurfaceView(fill: UIStyle.surface)
+        t.addSubview(col)
+        NSLayoutConstraint.activate([
+            col.leadingAnchor.constraint(equalTo: t.leadingAnchor, constant: 13),
+            col.trailingAnchor.constraint(equalTo: t.trailingAnchor, constant: -13),
+            col.topAnchor.constraint(equalTo: t.topAnchor, constant: 10),
+            fitsContent ? col.bottomAnchor.constraint(equalTo: t.bottomAnchor, constant: -11)
+                        : col.bottomAnchor.constraint(lessThanOrEqualTo: t.bottomAnchor, constant: -11),
+            h.widthAnchor.constraint(equalTo: col.widthAnchor),
+            control.widthAnchor.constraint(equalTo: col.widthAnchor),
+        ])
+        return t
     }
-    private func configure(_ b: NSButton, _ symbol: String, _ action: Selector) {
+    /// Pastille posée sur l'onde : bornes A et B, et « Tout » pour reprendre le fichier entier.
+    private func makeLoopChip() -> NSView {
+        for l in [chipA, chipB] { l.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium); l.textColor = .labelColor }
+        let a = NSTextField(labelWithString: "A"), b = NSTextField(labelWithString: "B")
+        for l in [a, b] { l.font = .systemFont(ofSize: 11, weight: .bold); l.textColor = .controlAccentColor }
+        wholeButton.title = Lang.t("All", "Tout"); wholeButton.isBordered = false
+        wholeButton.bezelStyle = .regularSquare
+        wholeButton.attributedTitle = NSAttributedString(string: wholeButton.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.controlAccentColor])
+        wholeButton.target = self; wholeButton.action = #selector(resetLoop)
+        wholeButton.toolTip = Lang.t("Loop the whole file", "Boucler tout le fichier")
+        wholeButton.radius = 5; wholeButton.fillColor = UIStyle.regionTint
+        wholeButton.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        wholeButton.widthAnchor.constraint(equalToConstant: ceil(wholeButton.attributedTitle.size().width) + 14).isActive = true
+        let row = hstack([a, chipA, spacer(2), b, chipB, wholeButton], 4); row.alignment = .centerY
+        row.setCustomSpacing(8, after: chipB)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let chip = SurfaceView(fill: UIStyle.chipFill, radius: 8)
+        chip.translatesAutoresizingMaskIntoConstraints = false
+        chip.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 9),
+            row.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -4),
+            row.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+            chip.heightAnchor.constraint(equalToConstant: 26),
+        ])
+        return chip
+    }
+    private func configureRound(_ b: RoundButton, _ symbol: String, _ action: Selector, size: CGFloat, point: CGFloat) {
         b.bezelStyle = .regularSquare; b.isBordered = false; b.imagePosition = .imageOnly; b.image = sym(symbol)
-        b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .semibold); b.contentTintColor = .controlAccentColor
+        b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: point, weight: .bold)
+        b.contentTintColor = .secondaryLabelColor
         b.target = self; b.action = action
-        b.widthAnchor.constraint(equalToConstant: 30).isActive = true; b.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        b.widthAnchor.constraint(equalToConstant: size).isActive = true; b.heightAnchor.constraint(equalToConstant: size).isActive = true
     }
 
-    /// Couleurs du transport : pastille d'accent pour lecture, fond discret pour la boucle active.
+    /// Couleurs du transport : lecture pleine à l'accent, boucle teintée quand active, « Original » allumé quand actif.
     private func styleTransport() {
+        playButton.fillColor = .controlAccentColor
+        loopButton.fillColor = active.loopEnabled ? UIStyle.regionTint : .clear
+        loopButton.contentTintColor = active.loopEnabled ? .controlAccentColor : .secondaryLabelColor
+        let on = bypassButton.state == .on
+        bypassButton.attributedTitle = NSAttributedString(string: Lang.t("Original", "Original"), attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: on ? NSColor.white : NSColor.secondaryLabelColor])
+        bypassButton.fillColor = on ? .controlAccentColor : UIStyle.surface
+        bypassButton.strokeColor = on ? .clear : UIStyle.line
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            playButton.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-            fullButton.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
             midiDot.layer?.backgroundColor = (midiToggle.state == .on ? NSColor.systemGreen : NSColor.tertiaryLabelColor).cgColor
-            loopButton.layer?.backgroundColor = active.loopEnabled ? NSColor.labelColor.withAlphaComponent(0.1).cgColor : NSColor.clear.cgColor
         }
     }
-
     // MARK: Chargement
     func open(url: URL) {
         let exts: Set<String> = ["wav","aif","aiff","aifc","caf","mp3","m4a","aac","flac","ogg","opus","mid","midi"]
@@ -314,7 +405,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
 
     private func loadAudio(_ url: URL) {
-        volSlider.isEnabled = true; volValue.isEnabled = true
+        volSlider.isEnabled = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let src = SampleProcessor.read(url: url) else {
                 DispatchQueue.main.async { self?.titleLabel.stringValue = Lang.t("Can't play this file", "Lecture impossible") }; return
@@ -327,7 +418,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
                 self.targetBPM = bpm                 // chaque sample repart à son tempo natif
                 self.tgtSlider.doubleValue = bpm
                 // applique les traitements courants AVANT le rendu
-                self.player.bypass = (self.bypassToggle.state == .on)
+                self.player.bypass = (self.bypassButton.state == .on)
                 self.player.setRate(Float(self.rateFromBPM()))
                 self.player.setTranspose(Float(self.pitchSlider.doubleValue.rounded()))
                 self.player.load(source: src)
@@ -346,9 +437,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     // MIDI : lecture via la banque General MIDI d'Apple, affichage piano-roll.
     // (Le volume maître ne s'applique pas à l'AVMIDIPlayer → champ désactivé.)
     private func loadMidi(_ url: URL) {
-        volSlider.isEnabled = true; volValue.isEnabled = true
+        volSlider.isEnabled = true
         midi.volume = Float(volSlider.doubleValue)
-        midi.bypass = (bypassToggle.state == .on)
+        midi.bypass = (bypassButton.state == .on)
         midi.setTranspose(Float(pitchSlider.doubleValue.rounded()))
         midi.onStateChange = { [weak self] in self?.refresh() }
         guard midi.load(url: url) else {
@@ -428,10 +519,18 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         } else { updateValues() }
         focusWave()
     }
-    @objc private func resetTempo() { targetBPM = sourceBPM; tgtSlider.doubleValue = targetBPM; applyTempo() }
+    private func resetTempo() { targetBPM = sourceBPM; tgtSlider.doubleValue = targetBPM; applyTempo() }
 
     // MARK: Grille
-    @objc private func gridChanged() { updateGrid() }
+    @objc private func gridChanged() { updateGrid(); updateGridLabel() }
+    /// Grande valeur de la tuile Grille : la division choisie, aimantée ou libre.
+    private func updateGridLabel() {
+        let titles = ["1/16", "1/8", "1/4", Lang.t("Bar", "Mesure")]
+        gridValue.stringValue = titles[max(0, min(gridSegment.selectedSegment, titles.count - 1))]
+        let on = gridToggle.state == .on
+        gridUnit.stringValue = on ? Lang.t("snapped", "aimantée") : Lang.t("free", "libre")
+        gridValue.textColor = on ? .labelColor : .secondaryLabelColor
+    }
     private func updateGrid() {
         // segments 1/16 · 1/8 · 1/4 · mesure = les 4 dernières divisions de gridDivs
         let i = max(0, min(gridSegment.selectedSegment + 3, gridDivs.count - 1))
@@ -443,30 +542,25 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     // MARK: Transport / divers
     @objc private func togglePlay() { active.togglePlay(); refresh() }
     @objc private func toggleLoop() { active.setLoop(loopButton.state == .on); refresh() }
+    @objc private func backToStart() { active.seek(toGlobal: active.loopEnabled ? active.loopA : 0); refresh() }
     @objc private func resetLoop() { active.setLoopRegion(a: 0, b: 1); waveform.loopA = 0; waveform.loopB = 1; refresh() }
     @objc private func toggleBypass() {
-        let on = bypassToggle.state == .on
+        let on = bypassButton.state == .on
         active.bypass = on
         for v in [srcBPMField, tgtField, beatsField] { v.isEnabled = !on }
         tgtSlider.isEnabled = !on; pitchSlider.isEnabled = !on; pitchValue.isEnabled = !on
-        active.reprocess(); updateValues()
+        active.reprocess(); updateValues(); styleTransport()
     }
 
     @objc private func volChanged() { active.volume = Float(volSlider.doubleValue); updateValues() }
     @objc private func pitchChanged() { pitchSlider.doubleValue = pitchSlider.doubleValue.rounded(); active.setTranspose(Float(pitchSlider.doubleValue.rounded())); updateValues(); scheduleReprocess() }
-    @objc private func resetVol() { volSlider.doubleValue = 1; volChanged() }
-    @objc private func resetPitch() { pitchSlider.doubleValue = 0; pitchChanged() }
+    private func resetVol() { volSlider.doubleValue = 1; volChanged() }
+    private func resetPitch() { pitchSlider.doubleValue = 0; pitchChanged() }
 
     private func intIn(_ s: String) -> Int? { Int(s.filter { "0123456789+-".contains($0) }) }
     private func focusWave() { view.window?.makeFirstResponder(waveform) }
-    @objc private func volFieldEdited() {
-        if let n = intIn(volValue.stringValue) { volSlider.doubleValue = min(max(Double(n)/100, 0), 1); volChanged() } else { updateValues() }; focusWave()
-    }
     @objc private func pitchFieldEdited() {
         if let n = intIn(pitchValue.stringValue) { pitchSlider.doubleValue = Double(min(max(n, -24), 24)); pitchChanged() } else { updateValues() }; focusWave()
-    }
-    @objc private func opChanged() {
-        let a = opSlider.doubleValue; view.window?.alphaValue = CGFloat(a); opValue.stringValue = "\(Int((a*100).rounded())) %"
     }
 
     private func scheduleReprocess() {
@@ -612,7 +706,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let full = a <= 0.0005 && b >= 0.9995
         guard let base = currentURL?.deletingPathExtension().lastPathComponent else { return nil }
         var name = base
-        if bypassToggle.state == .off {
+        if bypassButton.state == .off {
             if Int(targetBPM) != Int(sourceBPM) { name += "_\(Int(targetBPM))bpm" }
             let st = Int(pitchSlider.doubleValue.rounded()); if st != 0 { name += String(format: "_%+dst", st) }
         }
@@ -631,7 +725,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let t = Timer(timeInterval: 1.0/30.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
-    private func tick() { waveform.progress = active.progress; timeLabel.stringValue = timeText(); syncWindowTitle() }
+    private func tick() { waveform.progress = active.progress; updateTime(); syncWindowTitle() }
     /// Nom du fichier et infos = titre et sous-titre natifs de la fenêtre (barre d'outils unifiée) :
     /// le système les affiche et les tronque lui-même, sans capsule autour.
     private func syncWindowTitle() {
@@ -641,21 +735,42 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
     private func refresh() {
         waveform.progress = active.progress; waveform.loopA = active.loopA; waveform.loopB = active.loopB
-        timeLabel.stringValue = timeText(); syncWindowTitle()
+        waveform.duration = active.duration
+        updateTime(); syncWindowTitle()
         playButton.image = sym(active.isPlaying ? "pause.fill" : "play.fill")
-        loopButton.contentTintColor = active.loopEnabled ? .controlAccentColor : .secondaryLabelColor
+        chipA.stringValue = fmt2(active.loopA * active.duration)
+        chipB.stringValue = fmt2(active.loopB * active.duration)
         styleTransport()
         updateValues()
     }
     private func updateValues() {
-        volValue.stringValue = "\(Int((volSlider.doubleValue*100).rounded())) %"
-        let st = Int(pitchSlider.doubleValue.rounded()); pitchValue.stringValue = st > 0 ? "+\(st) st" : "\(st) st"
+        let st = Int(pitchSlider.doubleValue.rounded()); pitchValue.stringValue = st > 0 ? "+\(st)" : "\(st)"
+        pitchUnit.stringValue = abs(st) > 1 ? Lang.t("semitones", "demi-tons") : Lang.t("semitone", "demi-ton")
         srcBPMField.stringValue = "\(Int(sourceBPM))"
         tgtField.stringValue = "\(Int(targetBPM))"
+        if tgtField.currentEditor() == nil { tgtField.fitWidth(minimum: 40) }
+        if pitchValue.currentEditor() == nil { pitchValue.fitWidth(minimum: 30) }
         if sourceDuration > 0 { beatsField.stringValue = "\(Int((sourceBPM * sourceDuration / 60).rounded()))" }
     }
-    private func timeText() -> String { "\(fmt(active.currentTime)) / \(fmt(active.regionDuration))" }
-    private func fmt(_ t: TimeInterval) -> String { guard t.isFinite else { return "0:00.0" }; let d = Int((t*10).rounded(.down)); return String(format: "%d:%02d.%d", d/600, (d/10)%60, d%10) }
+    /// Temps en grand, durée de la région en petit (« 0:00.6 / 0:01.1 »).
+    private var lastTime = ""
+    private func updateTime() {
+        let s = "\(fmt(active.currentTime))|\(fmt(active.regionDuration))"
+        guard s != lastTime else { return }
+        lastTime = s
+        let t = NSMutableAttributedString(string: fmt(active.currentTime), attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        t.append(NSAttributedString(string: "  / " + fmt(active.regionDuration), attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]))
+        timeLabel.attributedStringValue = t
+    }
+    /// Bornes A/B au centième (« 0:00.28 »).
+    private func fmt2(_ t: TimeInterval) -> String {
+        guard t.isFinite else { return "0:00.00" }
+        let c = Int((t * 100).rounded()); let s = String(format: "%d:%02d.%02d", c / 6000, (c / 100) % 60, c % 100)
+        return Lang.isFR ? s.replacingOccurrences(of: ".", with: ",") : s
+    }
+    private func fmt(_ t: TimeInterval) -> String { guard t.isFinite else { return "0:00.0" }; let d = Int((t*10).rounded(.down)); let s = String(format: "%d:%02d.%d", d/600, (d/10)%60, d%10); return Lang.isFR ? s.replacingOccurrences(of: ".", with: ",") : s }
     private func describe(_ url: URL, _ src: AudioSource?) -> String {
         let r = (src?.sampleRate ?? 44100)/1000
         let rate = r == r.rounded() ? String(format: "%.0f kHz", r) : String(format: "%.1f kHz", r)
@@ -677,12 +792,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
 }
 
-// MARK: Barre d'outils (titre du fichier à gauche, transport à droite)
+// MARK: Barre d'outils vide : elle ne sert qu'à afficher le titre et le sous-titre natifs,
+// alignés sur les boutons de la fenêtre (le transport est sous la forme d'onde).
 extension PlayerViewController: NSToolbarDelegate {
-    private static let tbWhole = NSToolbarItem.Identifier("AudioLook.wholeLoop")
-    private static let tbLoop = NSToolbarItem.Identifier("AudioLook.loop")
-    private static let tbPlay = NSToolbarItem.Identifier("AudioLook.play")
-    private static let tbTime = NSToolbarItem.Identifier("AudioLook.time")
 
     func makeToolbar() -> NSToolbar {
         let t = NSToolbar(identifier: "AudioLookToolbar")
@@ -690,31 +802,11 @@ extension PlayerViewController: NSToolbarDelegate {
         return t
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.tbWhole, Self.tbLoop, Self.tbPlay, Self.tbTime, .space]
+        []
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        let item = NSToolbarItem(itemIdentifier: id)
-        switch id {
-        case Self.tbWhole:
-            item.view = fullButton; item.label = fullButton.title
-        case Self.tbLoop:
-            item.view = loopButton; item.label = Lang.t("Loop", "Boucle")
-        case Self.tbPlay:
-            item.view = playButton; item.label = Lang.t("Play", "Lecture"); item.visibilityPriority = .user
-        case Self.tbTime:
-            item.view = timeLabel; item.label = Lang.t("Time", "Temps")
-        default:
-            return nil
-        }
-        // macOS 26 entoure chaque élément de barre d'outils d'une capsule de verre, qui rogne le titre :
-        // on la retire (propriété absente des versions précédentes, d'où le test).
-        if item.responds(to: NSSelectorFromString("setHidesSharedBackground:")) {
-            item.setValue(true, forKey: "hidesSharedBackground")
-        }
-        return item
-    }
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? { nil }
 }

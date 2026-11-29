@@ -12,6 +12,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastLoadedPath: String?
     private var followItem: NSMenuItem?
     private var autoUpdateItem: NSMenuItem?
+    private var opacityItems: [NSMenuItem] = []
+    private let opacityKey = "windowOpacity"
+    /// Opacité de la fenêtre (réglée depuis le menu de la barre des menus).
+    private var windowOpacity: Double {
+        get { let v = UserDefaults.standard.double(forKey: opacityKey); return v > 0.2 ? v : 1 }
+        set { UserDefaults.standard.set(newValue, forKey: opacityKey) }
+    }
 
     private let audioExts: Set<String> = ["wav","aif","aiff","aifc","caf","mp3","m4a","aac","flac","ogg","opus","mid","midi"]
 
@@ -45,6 +52,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let follow = NSMenuItem(title: Lang.t("Follow Finder selection", "Suivre la sélection du Finder"), action: #selector(toggleFollow), keyEquivalent: "")
         follow.state = followSelection ? .on : .off
         menu.addItem(follow); followItem = follow
+        // Transparence de la fenêtre (ancien curseur du pied de fenêtre)
+        let opacity = NSMenuItem(title: Lang.t("Window Opacity", "Opacité de la fenêtre"), action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        for pct in [100, 90, 80, 70, 60, 50] {
+            let i = NSMenuItem(title: "\(pct) %", action: #selector(setOpacity(_:)), keyEquivalent: "")
+            i.tag = pct; i.target = self
+            i.state = Int((windowOpacity * 100).rounded()) == pct ? .on : .off
+            sub.addItem(i); opacityItems.append(i)
+        }
+        opacity.submenu = sub
+        menu.addItem(opacity)
         menu.addItem(.separator())
         menu.addItem(withTitle: Lang.t("Check for Updates…", "Rechercher les mises à jour…"), action: #selector(checkForUpdates), keyEquivalent: "")
         let auto = NSMenuItem(title: Lang.t("Check Automatically", "Vérifier automatiquement"), action: #selector(toggleAutoUpdate), keyEquivalent: "")
@@ -58,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.items.last?.target = NSApp
         item.menu = menu
         statusItem = item
+    }
+
+    @objc private func setOpacity(_ sender: NSMenuItem) {
+        windowOpacity = Double(sender.tag) / 100
+        for i in opacityItems { i.state = i.tag == sender.tag ? .on : .off }
+        windowController?.window?.alphaValue = CGFloat(windowOpacity)
     }
 
     @objc private func toggleFollow() {
@@ -122,12 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.titlebarAppearsTransparent = true
             w.title = "AudioLook"
             w.isMovableByWindowBackground = true        // on déplace par le fond (la forme d'onde ne bouge pas la fenêtre)
-            // barre d'outils unifiée : titre du fichier et transport, alignés sur les boutons de la fenêtre
+            // barre d'outils unifiée et vide : titre et sous-titre alignés sur les boutons de la fenêtre
             w.toolbar = c.makeToolbar()
             w.toolbarStyle = .unified
             w.titlebarSeparatorStyle = .none
-            w.setContentSize(NSSize(width: 720, height: 520))   // taille par défaut (deux cartes côte à côte)
-            w.contentMinSize = NSSize(width: 700, height: 430)
+            w.setContentSize(NSSize(width: 720, height: 560))   // taille par défaut (trois tuiles côte à côte)
+            w.contentMinSize = NSSize(width: 660, height: 500)
             w.center()
             // Mémorise taille + position d'un lancement à l'autre et restaure le dernier cadre.
             if !w.setFrameUsingName("AudioLookMain") { w.center() }
@@ -141,9 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !visible { w.center() }
             // un cadre mémorisé par une version précédente (fenêtre plus étroite) est agrandi
             let cs = w.contentRect(forFrameRect: w.frame).size
-            if cs.width < 700 || cs.height < 430 {
-                w.setContentSize(NSSize(width: max(cs.width, 720), height: max(cs.height, 520)))
+            if cs.width < 660 || cs.height < 500 {
+                w.setContentSize(NSSize(width: max(cs.width, 720), height: max(cs.height, 560)))
             }
+            w.alphaValue = DemoData.isEnabled ? 1 : CGFloat(windowOpacity)
             w.level = .floating
             w.delegate = c                              // arrête la lecture à la fermeture (windowWillClose)
             let wc = NSWindowController(window: w)
