@@ -2,6 +2,14 @@
 
 All notable changes to **AudioLook**.
 
+## 1.5.2 — 2026-11-29
+- **Choose the MIDI input.** The menu bar icon's menu has a new **MIDI Input** submenu that lists
+  the connected keyboards and controllers. All inputs are used by default; tick one or more to
+  listen only to those. Untick them all to go back to **All Inputs**. The “AudioLook” port, used
+  from a DAW, is always listened to.
+- **MIDI Channel**: keep every channel (Omni) or listen to one channel only, 1 to 16.
+- Both choices are remembered and apply at once.
+
 ## 1.5.1 — 2026-11-29
 - **A cleaner window, built around the player.** The top bar only shows the file name and its
   info; the transport moves under the waveform: the time in large type, back to start, a big
