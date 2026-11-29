@@ -115,7 +115,7 @@ final class WaveformView: NSView, NSDraggingSource {
         UIStyle.outsideLoop.setFill()
         if cxA > 0 { ctx.fill(CGRect(x: 0, y: b.minY, width: cxA, height: b.height)) }
         if cxB < b.width { ctx.fill(CGRect(x: cxB, y: b.minY, width: b.width - cxB, height: b.height)) }
-        if cxB > cxA { UIStyle.regionTint.setFill(); ctx.fill(CGRect(x: cxA, y: b.minY, width: cxB - cxA, height: b.height)) }
+        if cxB > cxA { UIStyle.waveRegion.setFill(); ctx.fill(CGRect(x: cxA, y: b.minY, width: cxB - cxA, height: b.height)) }
 
         if !isMidi {
             NSColor.labelColor.withAlphaComponent(0.08).setFill()
