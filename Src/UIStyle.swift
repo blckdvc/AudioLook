@@ -22,7 +22,7 @@ enum UIStyle {
     /// Pastille A/B posée sur l'onde.
     static let chipFill = dynamic(light: .white, dark: NSColor(srgbRed: 0.173, green: 0.173, blue: 0.188, alpha: 1))
     /// Teinte d'accent très légère (région A/B, bouton actif).
-    static var regionTint: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.09) }
+    static let regionTint = dynamic(light: NSColor.controlAccentColor.withAlphaComponent(0.09), dark: NSColor.controlAccentColor.withAlphaComponent(0.22))
     /// Fond des champs de valeur (BPM, %, demi-tons, note).
     static let fieldFill = dynamic(light: NSColor.black.withAlphaComponent(0.06), dark: NSColor.black.withAlphaComponent(0.25))
 }

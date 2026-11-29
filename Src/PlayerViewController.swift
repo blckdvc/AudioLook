@@ -164,7 +164,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             header: [tileTitle(Lang.t("Tempo", "Tempo")), flex(), unitLabel(Lang.t("original", "d'origine")), srcBPMField],
             value: [tgtField, unitLabel("BPM", 12)],
             control: tgtSlider,
-            caption: [beatsField, unitLabel(Lang.t("beats · double-click to reset", "temps · double-clic pour revenir"))],
+            caption: [beatsField, unitLabel(Lang.t("beats · double-click to reset", "temps · double-clic : origine"))],
             fitsContent: true)
         let pitchTile = tile(
             header: [tileTitle(Lang.t("Pitch", "Hauteur")), flex(), unitLabel("−24 … +24")],
@@ -744,7 +744,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
     private func updateValues() {
         let st = Int(pitchSlider.doubleValue.rounded()); pitchValue.stringValue = st > 0 ? "+\(st)" : "\(st)"
-        pitchUnit.stringValue = abs(st) > 1 ? Lang.t("semitones", "demi-tons") : Lang.t("semitone", "demi-ton")
+        pitchUnit.stringValue = abs(st) == 1 ? Lang.t("semitone", "demi-ton") : (st == 0 ? Lang.t("semitones", "demi-ton") : Lang.t("semitones", "demi-tons"))
         srcBPMField.stringValue = "\(Int(sourceBPM))"
         tgtField.stringValue = "\(Int(targetBPM))"
         if tgtField.currentEditor() == nil { tgtField.fitWidth(minimum: 40) }
