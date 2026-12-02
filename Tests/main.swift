@@ -264,13 +264,23 @@ func handMadeSMF(ticks: [Int]) -> Data {
     var trk: [UInt8] = []
     var last = 0
     for e in ev {
-        var d = e.tick - last, vlq: [UInt8] = [UInt8(d & 0x7F)]; d >>= 7
+        var d = e.tick - last
+        var vlq: [UInt8] = [UInt8(d & 0x7F)]
+        d >>= 7
         while d > 0 { vlq.insert(UInt8(d & 0x7F) | 0x80, at: 0); d >>= 7 }
-        trk += vlq + e.bytes; last = e.tick
+        trk += vlq
+        trk += e.bytes
+        last = e.tick
     }
     trk += [0x00, 0xFF, 0x2F, 0x00]
-    func be32(_ x: Int) -> [UInt8] { [UInt8(x >> 24 & 0xFF), UInt8(x >> 16 & 0xFF), UInt8(x >> 8 & 0xFF), UInt8(x & 0xFF)] }
-    return Data([0x4D, 0x54, 0x68, 0x64] + be32(6) + [0, 0, 0, 1, 0x01, 0xE0] + [0x4D, 0x54, 0x72, 0x6B] + be32(trk.count) + trk)
+    func be32(_ x: Int) -> [UInt8] { [UInt8((x >> 24) & 0xFF), UInt8((x >> 16) & 0xFF), UInt8((x >> 8) & 0xFF), UInt8(x & 0xFF)] }
+    var bytes: [UInt8] = [0x4D, 0x54, 0x68, 0x64]
+    bytes += be32(6)
+    bytes += [0, 0, 0, 1, 0x01, 0xE0]
+    bytes += [0x4D, 0x54, 0x72, 0x6B]
+    bytes += be32(trk.count)
+    bytes += trk
+    return Data(bytes)
 }
 do {
     var g = SystemRandomNumberGenerator()
