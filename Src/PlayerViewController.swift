@@ -450,8 +450,11 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         tgtSlider.doubleValue = sourceBPM
         midi.setRate(Float(rateFromBPM()))
         sourceDuration = midi.duration
-        let tb = max(midi.totalBeats, 0.0001)
-        waveform.notes = midi.rawNotes.map { PRNote(start: $0.start / tb, dur: max($0.dur / tb, 0.0015), pitch: $0.pitch) }
+        // notes placées sur l'échelle de temps du lecteur (carte des tempos) : synchrones avec le son
+        waveform.notes = midi.rawNotes.map { n in
+            let s = midi.fraction(ofBeat: n.start)
+            return PRNote(start: s, dur: max(midi.fraction(ofBeat: n.start + n.dur) - s, 0.0015), pitch: n.pitch)
+        }
         titleLabel.stringValue = url.lastPathComponent
         infoLabel.stringValue = describeMidi(url, notes: midi.rawNotes.count)
         updateGrid(); startTimer(); refresh()
@@ -535,6 +538,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let i = max(0, min(gridSegment.selectedSegment + 3, gridDivs.count - 1))
         let beatSec = sourceBPM > 1 ? 60.0 / sourceBPM : 0
         waveform.gridSpacing = sourceDuration > 0 ? (beatSec * gridDivs[i]) / sourceDuration : 0
+        // MIDI : la grille suit la carte des tempos et les signatures rythmiques du fichier
+        waveform.customGrid = isMidi ? midi.gridLines(division: gridDivs[i] >= 4 ? nil : gridDivs[i]) : nil
         waveform.gridEnabled = gridToggle.state == .on
     }
 
@@ -749,7 +754,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         tgtField.stringValue = "\(Int(targetBPM))"
         if tgtField.currentEditor() == nil { tgtField.fitWidth(minimum: 40) }
         if pitchValue.currentEditor() == nil { pitchValue.fitWidth(minimum: 30) }
-        if sourceDuration > 0 { beatsField.stringValue = "\(Int((sourceBPM * sourceDuration / 60).rounded()))" }
+        if isMidi { beatsField.stringValue = "\(Int(midi.beat(atFraction: 1).rounded()))" }
+        else if sourceDuration > 0 { beatsField.stringValue = "\(Int((sourceBPM * sourceDuration / 60).rounded()))" }
     }
     /// Temps en grand, durée de la région en petit (« 0:00.6 / 0:01.1 »).
     private var lastTime = ""
@@ -779,7 +785,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
     private func describeMidi(_ url: URL, notes: Int) -> String {
-        var parts = ["MIDI", "\(notes) " + Lang.t("notes", "notes"), fmt(midi.duration), "≈\(Int(sourceBPM)) BPM"]
+        var parts = ["MIDI", "\(notes) " + Lang.t("notes", "notes"), fmt(midi.duration),
+                     midi.tempo.isVariable ? "\(Int(sourceBPM)) BPM " + Lang.t("(variable tempo)", "(tempo variable)") : "≈\(Int(sourceBPM)) BPM"]
         if siblings.count > 1 { parts.append("\(index+1)/\(siblings.count)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }

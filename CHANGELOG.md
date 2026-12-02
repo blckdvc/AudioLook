@@ -2,6 +2,17 @@
 
 All notable changes to **AudioLook**.
 
+## 1.5.3 — 2026-12-02
+- **MIDI files with tempo changes now stay in sync.** The piano roll, the playhead, the A/B loop,
+  the grid and the export all follow the file's real tempo map and time signatures. Before, a
+  file whose tempo changed (or whose events went on after the last note) showed its notes away
+  from the playhead, and the loop snapped to a grid at the starting tempo, so it came back at
+  the wrong moment.
+- The grid follows tempo changes and time signatures (3/4, 6/8, changes mid-song).
+- Exporting or dragging a MIDI region keeps the tempo changes and time signatures, scaled to the
+  chosen tempo, instead of flattening them to one tempo.
+- The info line shows **variable tempo** when the file's tempo changes.
+
 ## 1.5.2 — 2026-11-29
 - **Choose the MIDI input.** The menu bar icon's menu has a new **MIDI Input** submenu that lists
   the connected keyboards and controllers. All inputs are used by default; tick one or more to

@@ -29,168 +29,6 @@ protocol PlaybackEngine: AnyObject {
     func stop()
 }
 
-// MARK: - Note MIDI (temps en beats)
-
-struct MidiNote {
-    var pitch: Int      // 0…127
-    var start: Double   // en beats
-    var dur: Double     // en beats
-    var vel: Int
-    var chan: Int
-}
-
-// MARK: - Lecture/écriture de fichiers Standard MIDI (SMF) via MusicSequence
-
-enum MidiFile {
-
-    /// Charge un .mid : liste de notes (en beats), tempo d'origine, longueur en beats, et octets bruts.
-    static func load(url: URL) -> (notes: [MidiNote], tempoBPM: Double, beats: Double, data: Data)? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        var seqOpt: MusicSequence?
-        guard NewMusicSequence(&seqOpt) == noErr, let seq = seqOpt else { return nil }
-        defer { DisposeMusicSequence(seq) }
-        guard MusicSequenceFileLoadData(seq, data as CFData,
-                                        .anyType, MusicSequenceLoadFlags(rawValue: 0)) == noErr
-        else { return nil }
-
-        var notes: [MidiNote] = []
-        var maxBeat = 0.0
-        var trackCount: UInt32 = 0
-        MusicSequenceGetTrackCount(seq, &trackCount)
-        for ti in 0..<trackCount {
-            var trackOpt: MusicTrack?
-            guard MusicSequenceGetIndTrack(seq, ti, &trackOpt) == noErr, let track = trackOpt else { continue }
-            forEachEvent(track) { ts, type, dataPtr, _ in
-                if type == kMusicEventType_MIDINoteMessage, let dp = dataPtr {
-                    let m = dp.load(as: MIDINoteMessage.self)
-                    let start = Double(ts), dur = Double(m.duration)
-                    notes.append(MidiNote(pitch: Int(m.note), start: start, dur: dur,
-                                          vel: Int(m.velocity), chan: Int(m.channel)))
-                    maxBeat = max(maxBeat, start + dur)
-                }
-            }
-        }
-
-        var tempoBPM = 120.0
-        var tempoTrackOpt: MusicTrack?
-        if MusicSequenceGetTempoTrack(seq, &tempoTrackOpt) == noErr, let tt = tempoTrackOpt {
-            forEachEvent(tt) { _, type, dataPtr, _ in
-                if type == kMusicEventType_ExtendedTempo, let dp = dataPtr, tempoBPM == 120.0 {
-                    tempoBPM = dp.load(as: ExtendedTempoEvent.self).bpm
-                }
-            }
-        }
-
-        return (notes, tempoBPM, max(maxBeat, 0.0001), data)
-    }
-
-    /// Reconstruit un SMF : notes transposées de `semitones`, éventuellement limitées à `region`
-    /// (fractions 0…1 de `totalBeats`, timestamps recalés à 0). On préserve les messages de canal
-    /// (changements d'instrument, CC, pitch-bend). Tempo : copié tel quel si `tempoBPM` est nil,
-    /// sinon un unique événement de tempo à 0.
-    static func transformedData(base: Data, semitones: Int, region: (a: Double, b: Double)?,
-                                totalBeats: Double, tempoBPM: Double?, channelVolume: Int? = nil) -> Data? {
-        var srcOpt: MusicSequence?
-        guard NewMusicSequence(&srcOpt) == noErr, let src = srcOpt else { return nil }
-        defer { DisposeMusicSequence(src) }
-        guard MusicSequenceFileLoadData(src, base as CFData,
-                                        .anyType, MusicSequenceLoadFlags(rawValue: 0)) == noErr
-        else { return nil }
-
-        var dstOpt: MusicSequence?
-        guard NewMusicSequence(&dstOpt) == noErr, let dst = dstOpt else { return nil }
-        defer { DisposeMusicSequence(dst) }
-
-        let aB = region.map { $0.a * totalBeats } ?? 0
-        let bB = region.map { $0.b * totalBeats } ?? Double.greatestFiniteMagnitude
-        let shift = aB
-
-        // Tempo
-        var dstTempoOpt: MusicTrack?
-        MusicSequenceGetTempoTrack(dst, &dstTempoOpt)
-        if let tempoBPM, let dstTempo = dstTempoOpt {
-            MusicTrackNewExtendedTempoEvent(dstTempo, 0, tempoBPM)
-        } else if let dstTempo = dstTempoOpt {
-            var srcTempoOpt: MusicTrack?
-            if MusicSequenceGetTempoTrack(src, &srcTempoOpt) == noErr, let srcTempo = srcTempoOpt {
-                forEachEvent(srcTempo) { ts, type, dp, _ in
-                    guard let dp else { return }
-                    if type == kMusicEventType_ExtendedTempo {
-                        MusicTrackNewExtendedTempoEvent(dstTempo, max(0, ts - shift), dp.load(as: ExtendedTempoEvent.self).bpm)
-                    }
-                }
-            }
-        }
-
-        // Pistes
-        var trackCount: UInt32 = 0
-        MusicSequenceGetTrackCount(src, &trackCount)
-        for ti in 0..<trackCount {
-            var srcTrackOpt: MusicTrack?
-            guard MusicSequenceGetIndTrack(src, ti, &srcTrackOpt) == noErr, let srcTrack = srcTrackOpt else { continue }
-            var dstTrackOpt: MusicTrack?
-            guard MusicSequenceNewTrack(dst, &dstTrackOpt) == noErr, let dstTrack = dstTrackOpt else { continue }
-
-            forEachEvent(srcTrack) { ts, type, dp, _ in
-                guard let dp else { return }
-                switch type {
-                case kMusicEventType_MIDINoteMessage:
-                    guard region == nil || (ts >= aB && ts < bB) else { return }
-                    var m = dp.load(as: MIDINoteMessage.self)
-                    let p = Int(m.note) + semitones
-                    guard p >= 0 && p <= 127 else { return }
-                    m.note = UInt8(p)
-                    if region != nil { m.duration = Float32(min(Double(m.duration), bB - ts)) }
-                    var mm = m
-                    MusicTrackNewMIDINoteEvent(dstTrack, max(0, ts - shift), &mm)
-                case kMusicEventType_MIDIChannelMessage:
-                    guard ts <= bB else { return }
-                    var c = dp.load(as: MIDIChannelMessage.self)
-                    MusicTrackNewMIDIChannelEvent(dstTrack, max(0, ts - shift), &c)
-                default:
-                    break
-                }
-            }
-        }
-
-        // Volume : contrôleur « Channel Volume » (CC7) à t=0 sur les 16 canaux (niveau, sans toucher au timbre).
-        if let cv = channelVolume {
-            var tOpt: MusicTrack?
-            if MusicSequenceNewTrack(dst, &tOpt) == noErr, let t = tOpt {
-                let v = UInt8(max(0, min(127, cv)))
-                for ch in 0..<16 {
-                    var m = MIDIChannelMessage(status: UInt8(0xB0 + ch), data1: 7, data2: v, reserved: 0)
-                    MusicTrackNewMIDIChannelEvent(t, 0, &m)
-                }
-            }
-        }
-
-        var outData: Unmanaged<CFData>?
-        guard MusicSequenceFileCreateData(dst, .midiType, MusicSequenceFileFlags(rawValue: 0),
-                                          0, &outData) == noErr, let cf = outData else { return nil }
-        return cf.takeRetainedValue() as Data
-    }
-
-    private static func forEachEvent(_ track: MusicTrack,
-                                     _ body: (MusicTimeStamp, MusicEventType, UnsafeRawPointer?, UInt32) -> Void) {
-        var iterOpt: MusicEventIterator?
-        guard NewMusicEventIterator(track, &iterOpt) == noErr, let iter = iterOpt else { return }
-        defer { DisposeMusicEventIterator(iter) }
-        var has: DarwinBoolean = false
-        MusicEventIteratorHasCurrentEvent(iter, &has)
-        while has.boolValue {
-            var ts: MusicTimeStamp = 0
-            var type: MusicEventType = 0
-            var dataPtr: UnsafeRawPointer?
-            var size: UInt32 = 0
-            MusicEventIteratorGetEventInfo(iter, &ts, &type, &dataPtr, &size)
-            body(ts, type, dataPtr, size)
-            MusicEventIteratorNextEvent(iter)
-            MusicEventIteratorHasCurrentEvent(iter, &has)
-        }
-    }
-}
-
 // MARK: - Moteur de lecture MIDI (General MIDI via la banque DLS d'Apple)
 
 final class MidiPlayer: PlaybackEngine {
@@ -199,6 +37,10 @@ final class MidiPlayer: PlaybackEngine {
     private(set) var rawNotes: [MidiNote] = []
     private(set) var totalBeats: Double = 1
     private(set) var sourceBPM: Double = 120
+    /// Carte des tempos et signatures rythmiques du fichier : l'échelle de temps commune
+    /// au son, à la tête de lecture, au piano-roll, à la grille et à l'export.
+    private(set) var tempo = TempoMap(events: [])
+    private(set) var meters: [MidiMeter] = [MidiMeter(beat: 0, beatsPerBar: 4)]
 
     private(set) var isPlaying = false
     private(set) var loopEnabled = true
@@ -248,7 +90,8 @@ final class MidiPlayer: PlaybackEngine {
     func load(url: URL) -> Bool {
         stop()
         guard let f = MidiFile.load(url: url) else { onStateChange?(); return false }
-        baseData = f.data; rawNotes = f.notes; totalBeats = f.beats; sourceBPM = f.tempoBPM
+        baseData = f.data; rawNotes = f.notes; totalBeats = f.beats
+        tempo = f.tempo; meters = f.meters; sourceBPM = f.tempo.initialBPM
         loopA = 0; loopB = 1; pausedGlobal = 0
         rebuild(keepPosition: false)
         guard player != nil, duration > 0 else { return false }
@@ -263,8 +106,8 @@ final class MidiPlayer: PlaybackEngine {
         let g = keepPosition ? progress : 0
         let semis = bypass ? 0 : transpose
         let cv = Int((vol * 127).rounded())
-        let data = MidiFile.transformedData(base: baseData, semitones: semis, region: nil,
-                                            totalBeats: totalBeats, tempoBPM: nil, channelVolume: cv) ?? baseData
+        let data = MidiFile.transformedData(base: baseData, semitones: semis, regionBeats: nil,
+                                            channelVolume: cv) ?? baseData
         player?.stop()
         guard let p = try? AVMIDIPlayer(data: data, soundBankURL: soundBank) else { return }
         p.prepareToPlay()
@@ -361,17 +204,55 @@ final class MidiPlayer: PlaybackEngine {
         }
     }
 
+    // MARK: Échelle de temps (fractions 0…1 de la durée en secondes)
+
+    /// Position dans la vue (fraction de la durée) d'un instant musical, en beats.
+    func fraction(ofBeat b: Double) -> Double {
+        guard duration > 0 else { return 0 }
+        return tempo.seconds(atBeat: b) / duration
+    }
+
+    /// Instant musical (beats) d'une position de la vue.
+    func beat(atFraction f: Double) -> Double { tempo.beat(atSeconds: f * duration) }
+
+    /// Lignes de grille qui suivent la carte des tempos et les signatures rythmiques.
+    /// `division` en noires (0,25 = double-croche) ; `nil` = une ligne par mesure.
+    /// Ligne marquée toutes les 4 subdivisions (toutes les 4 mesures en mode mesure).
+    func gridLines(division: Double?) -> [(pos: Double, strong: Bool)] {
+        guard duration > 0 else { return [] }
+        let endBeat = tempo.beat(atSeconds: duration)
+        var out: [(pos: Double, strong: Bool)] = []
+        var barStart = 0.0, barIndex = 0, mi = 0
+        while barStart < endBeat && out.count < 50_000 {
+            while mi + 1 < meters.count && meters[mi + 1].beat <= barStart + 1e-9 { mi += 1 }
+            var barEnd = barStart + max(meters[mi].beatsPerBar, 0.25)
+            // changement de signature au milieu d'une mesure : la mesure est raccourcie
+            if mi + 1 < meters.count && meters[mi + 1].beat < barEnd - 1e-9 { barEnd = meters[mi + 1].beat }
+            if let div = division, div > 0 {
+                var k = 0, b = barStart
+                while b < barEnd - 1e-9 {
+                    if b > 1e-9 { out.append((fraction(ofBeat: b), k % 4 == 0)) }
+                    k += 1; b = barStart + Double(k) * div
+                }
+            } else if barStart > 1e-9 {
+                out.append((fraction(ofBeat: barStart), barIndex % 4 == 0))
+            }
+            barStart = barEnd; barIndex += 1
+        }
+        return out.filter { $0.pos > 0 && $0.pos < 1 }
+    }
+
     // MARK: Export
 
-    /// Écrit la région [a, b] (transposée, au tempo cible) dans un .mid temporaire.
+    /// Écrit la région [a, b] (fractions de la durée ; transposée, au tempo cible) dans un .mid temporaire.
     func exportRegion(a: Double, b: Double, targetBPM: Double, name: String) -> URL? {
         guard let baseData else { return nil }
         let full = a <= 0.0005 && b >= 0.9995
-        let region: (a: Double, b: Double)? = full ? nil : (a, b)
+        let region: (a: Double, b: Double)? = full ? nil : (beat(atFraction: a), beat(atFraction: b))
         let semis = bypass ? 0 : transpose
-        let tempo = bypass ? sourceBPM : targetBPM
-        guard let data = MidiFile.transformedData(base: baseData, semitones: semis, region: region,
-                                                  totalBeats: totalBeats, tempoBPM: tempo) else { return nil }
+        let scale = (bypass || sourceBPM <= 0) ? 1 : targetBPM / sourceBPM
+        guard let data = MidiFile.transformedData(base: baseData, semitones: semis, regionBeats: region,
+                                                  tempoScale: scale) else { return nil }
         let safe = name.replacingOccurrences(of: "/", with: "-")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AudioLook", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

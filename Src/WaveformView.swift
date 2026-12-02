@@ -26,6 +26,8 @@ final class WaveformView: NSView, NSDraggingSource {
     var loopB: Double = 1 { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
     var gridEnabled = false { didSet { needsDisplay = true } }
     var gridSpacing: Double = 0 { didSet { needsDisplay = true } }   // fraction 0..1 entre deux lignes
+    /// Grille irrégulière (MIDI à tempo variable) : positions triées 0..1 ; remplace gridSpacing.
+    var customGrid: [(pos: Double, strong: Bool)]? { didSet { needsDisplay = true } }
     /// Durée du fichier (secondes, tempo appliqué) : graduations de la règle de temps.
     var duration: Double = 0 { didSet { if oldValue != duration { needsDisplay = true } } }
     /// Hauteur de la règle de temps, en haut de la carte ; l'onde est dessinée en dessous.
@@ -122,7 +124,18 @@ final class WaveformView: NSView, NSDraggingSource {
             ctx.fill(CGRect(x: b.minX, y: midY - 0.5, width: b.width, height: 1))
         }
 
-        if gridEnabled && gridSpacing > 0.0005 {
+        if gridEnabled, let grid = customGrid {
+            var i = firstGridIndex(atOrAfter: viewStart, in: grid)
+            while i < grid.count {
+                let x = fx(grid[i].pos)
+                if x > b.width { break }
+                if x >= 0 {
+                    NSColor.labelColor.withAlphaComponent(grid[i].strong ? 0.30 : 0.14).setFill()
+                    ctx.fill(CGRect(x: x, y: b.minY, width: grid[i].strong ? 1 : 0.5, height: b.height))
+                }
+                i += 1
+            }
+        } else if gridEnabled && gridSpacing > 0.0005 {
             var idx = max(1, Int((viewStart / gridSpacing).rounded(.down)))
             var g = Double(idx) * gridSpacing
             while g < 1.0 {
@@ -438,7 +451,22 @@ final class WaveformView: NSView, NSDraggingSource {
         let f = min(max(xf(p.x), 0), 1)
         progress = f; onSeek?(f)
     }
+    private func firstGridIndex(atOrAfter f: Double, in grid: [(pos: Double, strong: Bool)]) -> Int {
+        var lo = 0, hi = grid.count
+        while lo < hi { let mid = (lo + hi) / 2; if grid[mid].pos < f { lo = mid + 1 } else { hi = mid } }
+        return lo
+    }
+
     private func snap(_ f: Double) -> Double {
+        if gridEnabled, let grid = customGrid {
+            // ligne la plus proche (début et fin du morceau compris)
+            var best = abs(f) <= abs(1 - f) ? 0.0 : 1.0
+            let i = firstGridIndex(atOrAfter: f, in: grid)
+            for j in [i - 1, i] where j >= 0 && j < grid.count && abs(grid[j].pos - f) < abs(best - f) {
+                best = grid[j].pos
+            }
+            return best
+        }
         guard gridEnabled, gridSpacing > 0.0005 else { return f }
         let k = (f / gridSpacing).rounded()
         return min(max(k * gridSpacing, 0), 1)

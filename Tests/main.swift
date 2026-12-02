@@ -1,7 +1,8 @@
 import AVFoundation
+import AudioToolbox
 
 // Tests du sampler MIDI, rendus hors-ligne (aucune carte son ni clavier nécessaires) :
-// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift -framework AVFoundation -framework CoreMIDI
+// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift -framework AVFoundation -framework CoreMIDI
 
 var failures = 0
 func check(_ ok: Bool, _ msg: String) {
@@ -155,6 +156,101 @@ sampler.handle(.noteOn(60, 127))
 a = render(0.3)
 check(near(freq(a), 440), "zone mono 22,05 kHz → 440 Hz (mesuré \(Int(freq(a))) Hz)")
 sampler.handle(.noteOff(60)); _ = render(0.05)
+
+// --- Fichiers MIDI complexes : carte des tempos, signatures, export
+func makeMidi() -> Data {
+    var seqOpt: MusicSequence?
+    NewMusicSequence(&seqOpt)
+    let seq = seqOpt!
+    var tempoOpt: MusicTrack?
+    MusicSequenceGetTempoTrack(seq, &tempoOpt)
+    let tt = tempoOpt!
+    // 120 BPM 8 temps, 60 BPM 4 temps, puis 150 BPM
+    MusicTrackNewExtendedTempoEvent(tt, 0, 120)
+    MusicTrackNewExtendedTempoEvent(tt, 8, 60)
+    MusicTrackNewExtendedTempoEvent(tt, 12, 150)
+    // signature 3/4 au début, 4/4 au temps 12
+    for (beat, num) in [(0.0, UInt8(3)), (12.0, UInt8(4))] {
+        let size = MemoryLayout<MIDIMetaEvent>.size + 4
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<MIDIMetaEvent>.alignment)
+        raw.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        let ev = raw.assumingMemoryBound(to: MIDIMetaEvent.self)
+        ev.pointee.metaEventType = 0x58
+        ev.pointee.dataLength = 4
+        let d = raw + MemoryLayout<MIDIMetaEvent>.offset(of: \MIDIMetaEvent.data)!
+        d.storeBytes(of: num, toByteOffset: 0, as: UInt8.self)
+        d.storeBytes(of: UInt8(2), toByteOffset: 1, as: UInt8.self)
+        d.storeBytes(of: UInt8(24), toByteOffset: 2, as: UInt8.self)
+        d.storeBytes(of: UInt8(8), toByteOffset: 3, as: UInt8.self)
+        MusicTrackNewMetaEvent(tt, beat, ev)
+        raw.deallocate()
+    }
+    // deux pistes, une note par temps sur 20 temps, + un CC après la dernière note
+    for (ch, pitch) in [(UInt8(0), UInt8(60)), (UInt8(9), UInt8(36))] {
+        var tOpt: MusicTrack?
+        MusicSequenceNewTrack(seq, &tOpt)
+        for beat in 0..<20 {
+            var m = MIDINoteMessage(channel: ch, note: pitch, velocity: 100, releaseVelocity: 0, duration: 0.5)
+            MusicTrackNewMIDINoteEvent(tOpt!, Double(beat), &m)
+        }
+        var cc = MIDIChannelMessage(status: 0xB0 | ch, data1: 64, data2: 0, reserved: 0)
+        MusicTrackNewMIDIChannelEvent(tOpt!, 24, &cc)
+    }
+    var out: Unmanaged<CFData>?
+    MusicSequenceFileCreateData(seq, .midiType, MusicSequenceFileFlags(rawValue: 0), 480, &out)
+    DisposeMusicSequence(seq)
+    return out!.takeRetainedValue() as Data
+}
+
+func appleSeconds(_ data: Data, beats: [Double]) -> [Double] {
+    var seqOpt: MusicSequence?
+    NewMusicSequence(&seqOpt)
+    MusicSequenceFileLoadData(seqOpt!, data as CFData, .anyType, MusicSequenceLoadFlags(rawValue: 0))
+    defer { DisposeMusicSequence(seqOpt!) }
+    return beats.map { b in var s: Float64 = 0; MusicSequenceGetSecondsForBeats(seqOpt!, b, &s); return s }
+}
+
+let midiData = makeMidi()
+if let mf = MidiFile.load(data: midiData) {
+    check(mf.notes.count == 40, "MIDI : 40 notes lues (\(mf.notes.count))")
+    check(mf.tempo.isVariable && mf.tempo.initialBPM == 120, "MIDI : tempo variable détecté, 120 BPM au départ")
+    let probe: [Double] = [0, 4, 8, 10, 12, 16, 19.5, 24]
+    let mine = probe.map { mf.tempo.seconds(atBeat: $0) }
+    let ref = appleSeconds(midiData, beats: probe)
+    let maxErr = zip(mine, ref).map { abs($0 - $1) }.max() ?? 1
+    check(maxErr < 1e-3, "MIDI : beats → secondes identiques à Core Audio (écart max \(maxErr) s)")
+    let back = probe.map { mf.tempo.beat(atSeconds: mf.tempo.seconds(atBeat: $0)) }
+    check(zip(back, probe).allSatisfy { abs($0 - $1) < 1e-9 }, "MIDI : secondes → beats (aller-retour)")
+    check(mf.meters.count == 2 && mf.meters[0].beatsPerBar == 3 && mf.meters[1].beat == 12 && mf.meters[1].beatsPerBar == 4,
+          "MIDI : signatures 3/4 puis 4/4 lues (\(mf.meters.map { "\($0.beat):\($0.beatsPerBar)" }))")
+    // le lecteur réel (AVMIDIPlayer) sur la séquence reconstruite pour la lecture
+    if let playData = MidiFile.transformedData(base: midiData, semitones: 0, regionBeats: nil, channelVolume: 100),
+       let pl = try? AVMIDIPlayer(data: playData, soundBankURL: nil) {
+        let expected = mf.tempo.seconds(atBeat: 24)   // le CC à 24 prolonge la séquence au-delà des notes
+        check(abs(pl.duration - expected) < 0.05,
+              "MIDI : durée du lecteur = carte des tempos (\(String(format: "%.3f", pl.duration)) s vs \(String(format: "%.3f", expected)) s)")
+        let replay = MidiFile.load(data: playData)!
+        let err2 = probe.map { abs(replay.tempo.seconds(atBeat: $0) - mf.tempo.seconds(atBeat: $0)) }.max() ?? 1
+        check(err2 < 1e-3, "MIDI : la séquence de lecture garde la carte des tempos")
+        check(replay.meters.count == 2, "MIDI : la séquence de lecture garde les signatures")
+    } else {
+        check(false, "MIDI : AVMIDIPlayer n'a pas pu lire la séquence reconstruite")
+    }
+    // export d'une région au milieu du changement de tempo, tempo ×1,5
+    if let ex = MidiFile.transformedData(base: midiData, semitones: 2, regionBeats: (a: 10, b: 14), tempoScale: 1.5),
+       let ef = MidiFile.load(data: ex) {
+        check(ef.notes.count == 8 && ef.notes.allSatisfy { $0.start >= 0 && $0.start < 4 }, "export : 8 notes de la région, recalées à 0 (\(ef.notes.count))")
+        check(ef.notes.contains { $0.pitch == 62 }, "export : transposition +2")
+        check(abs(ef.tempo.bpm(atBeat: 0) - 90) < 0.01 && abs(ef.tempo.bpm(atBeat: 3) - 225) < 0.01,
+              "export : tempo en vigueur au début (60 → 90) puis changement à 12 (150 → 225)")
+        check(ef.meters.first?.beatsPerBar == 3 && ef.meters.contains { $0.beat == 2 && $0.beatsPerBar == 4 },
+              "export : signatures conservées (\(ef.meters.map { "\($0.beat):\($0.beatsPerBar)" }))")
+    } else {
+        check(false, "export : région illisible")
+    }
+} else {
+    check(false, "MIDI : fichier de test illisible")
+}
 
 // --- décodage MIDI (UMP, MIDI 1.0)
 func ev(_ w: UInt32) -> String { MidiInput.decode(w).map { String(describing: $0) } ?? "nil" }

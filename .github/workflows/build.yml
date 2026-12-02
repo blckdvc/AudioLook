@@ -26,8 +26,8 @@ jobs:
         run: |
           SDK=$(xcrun --sdk macosx --show-sdk-path)
           swiftc -O -sdk "$SDK" -target "$(uname -m)-apple-macos13.0" -module-name SamplerTests \
-            -framework AVFoundation -framework CoreMIDI \
-            Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift -o "$RUNNER_TEMP/sampler-tests"
+            -framework AVFoundation -framework CoreMIDI -framework AudioToolbox \
+            Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift -o "$RUNNER_TEMP/sampler-tests"
           "$RUNNER_TEMP/sampler-tests"
 
       - name: Launch smoke test (demo mode)
