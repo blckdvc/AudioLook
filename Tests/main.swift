@@ -252,10 +252,45 @@ if let mf = MidiFile.load(data: midiData) {
     check(false, "MIDI : fichier de test illisible")
 }
 
+// --- Fidélité du temps : fichier écrit à la main (ticks exacts) → lecture → réécriture
+/// SMF format 0, 480 ticks par noire, 120 BPM, notes aux ticks donnés (durée 60 ticks).
+func handMadeSMF(ticks: [Int]) -> Data {
+    var ev: [(tick: Int, bytes: [UInt8])] = [(0, [0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20])]
+    for (i, t) in ticks.enumerated() {
+        let p = UInt8(48 + i % 24)
+        ev.append((t, [0x90, p, 100])); ev.append((t + 60, [0x80, p, 0]))
+    }
+    ev.sort { $0.tick < $1.tick || ($0.tick == $1.tick && $0.bytes[0] == 0x80) }
+    var trk: [UInt8] = []
+    var last = 0
+    for e in ev {
+        var d = e.tick - last, vlq: [UInt8] = [UInt8(d & 0x7F)]; d >>= 7
+        while d > 0 { vlq.insert(UInt8(d & 0x7F) | 0x80, at: 0); d >>= 7 }
+        trk += vlq + e.bytes; last = e.tick
+    }
+    trk += [0x00, 0xFF, 0x2F, 0x00]
+    func be32(_ x: Int) -> [UInt8] { [UInt8(x >> 24 & 0xFF), UInt8(x >> 16 & 0xFF), UInt8(x >> 8 & 0xFF), UInt8(x & 0xFF)] }
+    return Data([0x4D, 0x54, 0x68, 0x64] + be32(6) + [0, 0, 0, 1, 0x01, 0xE0] + [0x4D, 0x54, 0x72, 0x6B] + be32(trk.count) + trk)
+}
+do {
+    var g = SystemRandomNumberGenerator()
+    var t = 0, ticks: [Int] = []
+    for _ in 0..<600 { t += Int.random(in: 1...257, using: &g); ticks.append(t) }   // ~ 2 min, positions quelconques
+    let orig = handMadeSMF(ticks: ticks)
+    let c = MidiFile.load(data: orig)!
+    let readErr = zip(c.notes.map(\.start).sorted(), ticks.map { Double($0) / 480 }).map { abs($0 - $1) }.max() ?? 1
+    check(readErr < 1e-4, "lecture d'un MIDI : positions exactes (écart max \(String(format: "%.6f", readErr)) temps)")
+    // chemin de lecture de l'app : séquence reconstruite (volume) puis relue
+    let rebuilt = MidiFile.transformedData(base: orig, semitones: 0, regionBeats: nil, channelVolume: 100)!
+    let r = MidiFile.load(data: rebuilt)!
+    let drift = zip(r.notes.map(\.start).sorted(), ticks.map { Double($0) / 480 }).map { abs($0 - $1) }.max() ?? 1
+    check(drift * 0.5 < 0.001, "séquence reconstruite pour la lecture : pas de dérive (écart max \(String(format: "%.2f", drift * 500)) ms à 120 BPM)")
+    let durErr = zip(r.notes.sorted { $0.start < $1.start }.map(\.dur), c.notes.sorted { $0.start < $1.start }.map(\.dur)).map { abs($0 - $1) }.max() ?? 1
+    check(durErr * 0.5 < 0.001, "séquence reconstruite : durées conservées (écart max \(String(format: "%.2f", durErr * 500)) ms)")
+}
+
 // --- Détection du tempo (MIDI converti depuis l'audio : tempo factice à 120)
-var lastRawTimes: [Double] = []
 func makeTranscription(bpm: Double, origin: Double, seconds: Double, fileBPM: Double, jitter: Double, onGrid: Bool) -> Data {
-    lastRawTimes = []
     var seqOpt: MusicSequence?
     NewMusicSequence(&seqOpt)
     let seq = seqOpt!
@@ -271,7 +306,6 @@ func makeTranscription(bpm: Double, origin: Double, seconds: Double, fileBPM: Do
         if k % 4 == 0 || Double.random(in: 0..<1, using: &rng) < 0.45 {
             let t = origin + Double(k) * sp + (onGrid ? 0 : Double.random(in: -jitter...jitter, using: &rng))
             let beat = t * fileBPM / 60
-            lastRawTimes.append(t)
             let pitch: UInt8 = k % 4 == 0 ? (k % 16 == 0 ? 36 : 48) : UInt8.random(in: 55...80, using: &rng)
             var m = MIDINoteMessage(channel: 0, note: pitch, velocity: k % 16 == 0 ? 120 : UInt8.random(in: 50...100, using: &rng), releaseVelocity: 0, duration: Float32(sp * 0.9 * fileBPM / 60))
             MusicTrackNewMIDINoteEvent(tOpt!, max(0, beat), &m)
@@ -291,16 +325,6 @@ for (trueBPM, origin) in [(93.7, 0.37), (128.0, 1.1), (74.2, 0.05), (145.0, 0.6)
     let data = makeTranscription(bpm: trueBPM, origin: origin, seconds: 70, fileBPM: 120, jitter: 0.012, onGrid: false)
     let c = MidiFile.load(data: data)!
     let on = onsets(c)
-    if trueBPM == 93.7 {   // diagnostic
-        func coh(_ x: Double) -> Double { let w = 2 * Double.pi / (60 / x / 4); var re = 0.0, im = 0.0; for o in on { re += cos(w * o.t); im += sin(w * o.t) }; return hypot(re, im) }
-        print("DIAG n=\(on.count) notes=\(c.notes.count) tempo=\(c.tempo.points.map { ($0.beat, $0.bpm, $0.sec) }) first=\(on.prefix(5).map { String(format: "%.4f", $0.t) })")
-        print("DIAG R 93.60 \(coh(93.6)) 93.70 \(coh(93.7)) 93.79 \(coh(93.79)) 93.90 \(coh(93.9))")
-        print("DIAG starts \(c.notes.prefix(6).map { String(format: "%.4f", $0.start) })")
-        func cohRaw(_ x: Double) -> Double { let w = 2 * Double.pi / (60 / x / 4); var re = 0.0, im = 0.0; for t in lastRawTimes { re += cos(w * t); im += sin(w * t) }; return hypot(re, im) }
-        print("DIAG raw n=\(lastRawTimes.count) R 93.70 \(cohRaw(93.7)) 93.79 \(cohRaw(93.79))")
-        let loaded = on.map(\.t).sorted(), raw = lastRawTimes.sorted()
-        print("DIAG last raw \(raw.suffix(3)) loaded \(loaded.suffix(3))")
-    }
     let t0 = Date()
     guard let d = MidiTempoDetector.detect(on) else { check(false, "tempo \(trueBPM) : rien détecté"); continue }
     let ms = Int(Date().timeIntervalSince(t0) * 1000)
