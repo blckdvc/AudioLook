@@ -197,7 +197,10 @@ enum MidiFile {
         let bB = regionBeats?.b ?? Double.greatestFiniteMagnitude
         let scale = tempoScale > 0 ? tempoScale : 1
         // position d'arrivée d'un instant du fichier (identité, sauf tempo détecté)
-        let T: (Double) -> Double = retime ?? { $0 }
+        // Instants arrondis au tick du fichier écrit (480 par noire) : Core Audio écrit fidèlement
+        // les positions alignées sur les ticks, mais fait dériver les autres (recalage, test).
+        let ppq = 480.0
+        let T: (Double) -> Double = { ((retime?($0) ?? $0) * ppq).rounded() / ppq }
         // décalage : début de la région ; export complet recalé → première mesure entière
         let shift: Double = regionBeats != nil ? T(aB) : (retime != nil ? (min(0, T(0)) / 4).rounded(.down) * 4 : 0)
 
@@ -243,7 +246,7 @@ enum MidiFile {
                     m.note = UInt8(p)
                     var end = ts + Double(m.duration)
                     if regionBeats != nil { end = min(end, bB) }
-                    m.duration = Float32(max(0.001, T(end) - T(ts)))
+                    m.duration = Float32(max(1 / ppq, T(end) - T(ts)))
                     MusicTrackNewMIDINoteEvent(dstTrack, max(0, T(ts) - shift), &m)
                 case kMusicEventType_MIDIChannelMessage:
                     guard ts <= bB else { return }
@@ -269,7 +272,7 @@ enum MidiFile {
 
         var outData: Unmanaged<CFData>?
         guard MusicSequenceFileCreateData(dst, .midiType, MusicSequenceFileFlags(rawValue: 0),
-                                          0, &outData) == noErr, let cf = outData else { return nil }
+                                          Int16(ppq), &outData) == noErr, let cf = outData else { return nil }
         return cf.takeRetainedValue() as Data
     }
 

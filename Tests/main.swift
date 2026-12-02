@@ -315,7 +315,7 @@ func makeTranscription(bpm: Double, origin: Double, seconds: Double, fileBPM: Do
     while origin + Double(k) * sp < seconds {
         if k % 4 == 0 || Double.random(in: 0..<1, using: &rng) < 0.45 {
             let t = origin + Double(k) * sp + (onGrid ? 0 : Double.random(in: -jitter...jitter, using: &rng))
-            let beat = t * fileBPM / 60
+            let beat = (t * fileBPM / 60 * 480).rounded() / 480   // au tick, comme un vrai fichier
             let pitch: UInt8 = k % 4 == 0 ? (k % 16 == 0 ? 36 : 48) : UInt8.random(in: 55...80, using: &rng)
             var m = MIDINoteMessage(channel: 0, note: pitch, velocity: k % 16 == 0 ? 120 : UInt8.random(in: 50...100, using: &rng), releaseVelocity: 0, duration: Float32(sp * 0.9 * fileBPM / 60))
             MusicTrackNewMIDINoteEvent(tOpt!, max(0, beat), &m)
