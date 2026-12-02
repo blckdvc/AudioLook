@@ -288,6 +288,12 @@ for (trueBPM, origin) in [(93.7, 0.37), (128.0, 1.1), (74.2, 0.05), (145.0, 0.6)
     let data = makeTranscription(bpm: trueBPM, origin: origin, seconds: 70, fileBPM: 120, jitter: 0.012, onGrid: false)
     let c = MidiFile.load(data: data)!
     let on = onsets(c)
+    if trueBPM == 93.7 {   // diagnostic
+        func coh(_ x: Double) -> Double { let w = 2 * Double.pi / (60 / x / 4); var re = 0.0, im = 0.0; for o in on { re += cos(w * o.t); im += sin(w * o.t) }; return hypot(re, im) }
+        print("DIAG n=\(on.count) notes=\(c.notes.count) tempo=\(c.tempo.points.map { ($0.beat, $0.bpm, $0.sec) }) first=\(on.prefix(5).map { String(format: "%.4f", $0.t) })")
+        print("DIAG R 93.60 \(coh(93.6)) 93.70 \(coh(93.7)) 93.79 \(coh(93.79)) 93.90 \(coh(93.9))")
+        print("DIAG starts \(c.notes.prefix(6).map { String(format: "%.4f", $0.start) })")
+    }
     let t0 = Date()
     guard let d = MidiTempoDetector.detect(on) else { check(false, "tempo \(trueBPM) : rien détecté"); continue }
     let ms = Int(Date().timeIntervalSince(t0) * 1000)
