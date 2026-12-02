@@ -37,10 +37,15 @@ final class MidiPlayer: PlaybackEngine {
     private(set) var rawNotes: [MidiNote] = []
     private(set) var totalBeats: Double = 1
     private(set) var sourceBPM: Double = 120
-    /// Carte des tempos et signatures rythmiques du fichier : l'échelle de temps commune
-    /// au son, à la tête de lecture, au piano-roll, à la grille et à l'export.
+    /// Carte des tempos du fichier : place les notes du fichier (en beats) dans le temps,
+    /// comme les entend le lecteur.
+    private(set) var fileTempo = TempoMap(events: [])
+    /// Tempo musical : celui du fichier, ou le tempo détecté quand celui du fichier est factice
+    /// (MIDI converti depuis l'audio). Il règle le BPM affiché, la grille et l'export.
     private(set) var tempo = TempoMap(events: [])
     private(set) var meters: [MidiMeter] = [MidiMeter(beat: 0, beatsPerBar: 4)]
+    /// Le tempo musical a-t-il été détecté (et non lu dans le fichier) ?
+    private(set) var tempoDetected = false
 
     private(set) var isPlaying = false
     private(set) var loopEnabled = true
@@ -91,7 +96,9 @@ final class MidiPlayer: PlaybackEngine {
         stop()
         guard let f = MidiFile.load(url: url) else { onStateChange?(); return false }
         baseData = f.data; rawNotes = f.notes; totalBeats = f.beats
-        tempo = f.tempo; meters = f.meters; sourceBPM = f.tempo.initialBPM
+        fileTempo = f.tempo; tempo = f.tempo; meters = f.meters; tempoDetected = false
+        detectTempo(f)
+        sourceBPM = tempo.initialBPM
         loopA = 0; loopB = 1; pausedGlobal = 0
         rebuild(keepPosition: false)
         guard player != nil, duration > 0 else { return false }
@@ -204,9 +211,26 @@ final class MidiPlayer: PlaybackEngine {
         }
     }
 
+    /// Tempo factice (fichier converti depuis l'audio) : on le remplace par le tempo détecté,
+    /// en 4/4, mesures calées sur le premier temps trouvé. Le son ne change pas.
+    private func detectTempo(_ f: MidiFile.Contents) {
+        let onsets = f.notes.map { MidiTempoDetector.Onset(t: f.tempo.seconds(atBeat: $0.start), vel: Double($0.vel), pitch: $0.pitch) }
+        guard let d = MidiTempoDetector.detect(onsets),
+              MidiTempoDetector.shouldReplace(fileTempo: f.tempo, onsets: onsets, detected: d) else { return }
+        tempo = TempoMap(bpm: d.bpm, origin: d.origin)
+        meters = [MidiMeter(beat: 0, beatsPerBar: 4)]
+        tempoDetected = true
+    }
+
     // MARK: Échelle de temps (fractions 0…1 de la durée en secondes)
 
-    /// Position dans la vue (fraction de la durée) d'un instant musical, en beats.
+    /// Position dans la vue (fraction de la durée) d'une note du fichier (beats du fichier).
+    func fraction(ofFileBeat b: Double) -> Double {
+        guard duration > 0 else { return 0 }
+        return fileTempo.seconds(atBeat: b) / duration
+    }
+
+    /// Position dans la vue d'un instant musical (beats du tempo musical).
     func fraction(ofBeat b: Double) -> Double {
         guard duration > 0 else { return 0 }
         return tempo.seconds(atBeat: b) / duration
@@ -222,7 +246,11 @@ final class MidiPlayer: PlaybackEngine {
         guard duration > 0 else { return [] }
         let endBeat = tempo.beat(atSeconds: duration)
         var out: [(pos: Double, strong: Bool)] = []
-        var barStart = 0.0, barIndex = 0, mi = 0
+        // tempo détecté : les mesures commencent avant l'origine (temps négatifs)
+        let first = tempo.beat(atSeconds: 0)
+        let bpb0 = max(meters[0].beatsPerBar, 0.25)
+        var barStart = first < 0 ? (first / bpb0).rounded(.down) * bpb0 : 0.0
+        var barIndex = Int((barStart / bpb0).rounded()), mi = 0
         while barStart < endBeat && out.count < 50_000 {
             while mi + 1 < meters.count && meters[mi + 1].beat <= barStart + 1e-9 { mi += 1 }
             var barEnd = barStart + max(meters[mi].beatsPerBar, 0.25)
@@ -231,10 +259,10 @@ final class MidiPlayer: PlaybackEngine {
             if let div = division, div > 0 {
                 var k = 0, b = barStart
                 while b < barEnd - 1e-9 {
-                    if b > 1e-9 { out.append((fraction(ofBeat: b), k % 4 == 0)) }
+                    out.append((fraction(ofBeat: b), k % 4 == 0))
                     k += 1; b = barStart + Double(k) * div
                 }
-            } else if barStart > 1e-9 {
+            } else {
                 out.append((fraction(ofBeat: barStart), barIndex % 4 == 0))
             }
             barStart = barEnd; barIndex += 1
@@ -248,11 +276,18 @@ final class MidiPlayer: PlaybackEngine {
     func exportRegion(a: Double, b: Double, targetBPM: Double, name: String) -> URL? {
         guard let baseData else { return nil }
         let full = a <= 0.0005 && b >= 0.9995
-        let region: (a: Double, b: Double)? = full ? nil : (beat(atFraction: a), beat(atFraction: b))
+        // région en beats du fichier (le découpage se fait sur les notes du fichier)
+        let fileBeat = { (f: Double) in self.fileTempo.beat(atSeconds: f * self.duration) }
+        let region: (a: Double, b: Double)? = full ? nil : (fileBeat(a), fileBeat(b))
         let semis = bypass ? 0 : transpose
-        let scale = (bypass || sourceBPM <= 0) ? 1 : targetBPM / sourceBPM
+        // même facteur que la lecture (tempo cible / tempo d'origine affiché)
+        let scale = bypass ? 1 : Double(rate)
+        // tempo détecté : les notes sont recalées sur ses mesures, au BPM détecté (× tempo cible)
+        let ft = fileTempo, mt = tempo
+        let retime: ((Double) -> Double)? = tempoDetected ? { mt.beat(atSeconds: ft.seconds(atBeat: $0)) } : nil
         guard let data = MidiFile.transformedData(base: baseData, semitones: semis, regionBeats: region,
-                                                  tempoScale: scale) else { return nil }
+                                                  tempoScale: scale, retime: retime,
+                                                  retimeBPM: tempoDetected ? tempo.initialBPM : nil) else { return nil }
         let safe = name.replacingOccurrences(of: "/", with: "-")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AudioLook", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

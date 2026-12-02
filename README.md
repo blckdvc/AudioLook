@@ -24,7 +24,8 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
   (loop, tempo, transpose, zoom/pan, grid, space bar) works the same way. Dragging the piano-roll
   exports a **`.mid`** of the A/B region (with your transposition) to drop into your DAW.
   Files with **tempo changes** and time signatures stay in sync: the piano-roll, playhead, loop,
-  grid and export all follow the file's tempo map.
+  grid and export all follow the file's tempo map. MIDI files converted from audio, whose
+  tempo is a placeholder, get their **real tempo detected** automatically (shown as *detected*).
 - **Waveform** with playhead and a time ruler; click to seek. **Zoom** with the mouse wheel or a trackpad pinch;
   **pan** with a two-finger horizontal scroll (trackpad) or **Shift + wheel** (mouse).
 - **A/B loop** with crossfade (click-free): two handles, or the **bar at the top between
@@ -162,6 +163,7 @@ Src/
   SamplerVoices.swift       polyphonic sampler played from MIDI (varispeed, A/B region)
   MidiInput.swift           CoreMIDI input: chosen sources and channel + virtual “AudioLook” port
   MidiFile.swift            Standard MIDI Files: notes, tempo map, time signatures, region export
+  MidiTempoDetector.swift   real tempo and bar start of MIDI files converted from audio
   SampleProcessor.swift     file read + Signalsmith render + WAV export
   BPMDetector.swift         tempo detection (RMS envelope + autocorrelation)
   WaveformView.swift        waveform + A/B handles + magnetic grid

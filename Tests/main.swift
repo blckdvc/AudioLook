@@ -2,7 +2,7 @@ import AVFoundation
 import AudioToolbox
 
 // Tests du sampler MIDI, rendus hors-ligne (aucune carte son ni clavier nécessaires) :
-// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift -framework AVFoundation -framework CoreMIDI
+// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift -framework AVFoundation -framework CoreMIDI
 
 var failures = 0
 func check(_ ok: Bool, _ msg: String) {
@@ -251,6 +251,75 @@ if let mf = MidiFile.load(data: midiData) {
 } else {
     check(false, "MIDI : fichier de test illisible")
 }
+
+// --- Détection du tempo (MIDI converti depuis l'audio : tempo factice à 120)
+func makeTranscription(bpm: Double, origin: Double, seconds: Double, fileBPM: Double, jitter: Double, onGrid: Bool) -> Data {
+    var seqOpt: MusicSequence?
+    NewMusicSequence(&seqOpt)
+    let seq = seqOpt!
+    var ttOpt: MusicTrack?
+    MusicSequenceGetTempoTrack(seq, &ttOpt)
+    MusicTrackNewExtendedTempoEvent(ttOpt!, 0, fileBPM)
+    var tOpt: MusicTrack?
+    MusicSequenceNewTrack(seq, &tOpt)
+    var rng = SystemRandomNumberGenerator()
+    let sp = 60 / bpm / 4
+    var k = 0
+    while origin + Double(k) * sp < seconds {
+        if k % 4 == 0 || Double.random(in: 0..<1, using: &rng) < 0.45 {
+            let t = origin + Double(k) * sp + (onGrid ? 0 : Double.random(in: -jitter...jitter, using: &rng))
+            let beat = t * fileBPM / 60
+            let pitch: UInt8 = k % 4 == 0 ? (k % 16 == 0 ? 36 : 48) : UInt8.random(in: 55...80, using: &rng)
+            var m = MIDINoteMessage(channel: 0, note: pitch, velocity: k % 16 == 0 ? 120 : UInt8.random(in: 50...100, using: &rng), releaseVelocity: 0, duration: Float32(sp * 0.9 * fileBPM / 60))
+            MusicTrackNewMIDINoteEvent(tOpt!, max(0, beat), &m)
+        }
+        k += 1
+    }
+    var out: Unmanaged<CFData>?
+    MusicSequenceFileCreateData(seq, .midiType, MusicSequenceFileFlags(rawValue: 0), 480, &out)
+    DisposeMusicSequence(seq)
+    return out!.takeRetainedValue() as Data
+}
+func onsets(_ c: MidiFile.Contents) -> [MidiTempoDetector.Onset] {
+    c.notes.map { MidiTempoDetector.Onset(t: c.tempo.seconds(atBeat: $0.start), vel: Double($0.vel), pitch: $0.pitch) }
+}
+
+for (trueBPM, origin) in [(93.7, 0.37), (128.0, 1.1), (74.2, 0.05), (145.0, 0.6)] {
+    let data = makeTranscription(bpm: trueBPM, origin: origin, seconds: 70, fileBPM: 120, jitter: 0.012, onGrid: false)
+    let c = MidiFile.load(data: data)!
+    let on = onsets(c)
+    let t0 = Date()
+    guard let d = MidiTempoDetector.detect(on) else { check(false, "tempo \(trueBPM) : rien détecté"); continue }
+    let ms = Int(Date().timeIntervalSince(t0) * 1000)
+    let beat = 60 / trueBPM
+    let ph = ((d.origin - origin) / beat).truncatingRemainder(dividingBy: 1)
+    let phErr = min(abs(ph), 1 - abs(ph))
+    check(abs(d.bpm - trueBPM) < 0.05, "tempo détecté \(d.bpm) BPM pour \(trueBPM) (\(ms) ms)")
+    check(phErr < 0.03, "tempo \(trueBPM) : temps calés (écart \(String(format: "%.3f", phErr)) temps)")
+    check(MidiTempoDetector.shouldReplace(fileTempo: c.tempo, onsets: on, detected: d), "tempo \(trueBPM) : remplace le tempo factice du fichier")
+    if trueBPM == 93.7 {
+        // export recalé : les notes tombent sur la grille du tempo détecté, au BPM détecté
+        let map = TempoMap(bpm: d.bpm, origin: d.origin), ft = c.tempo
+        if let ex = MidiFile.transformedData(base: data, semitones: 0, regionBeats: nil,
+                                             retime: { map.beat(atSeconds: ft.seconds(atBeat: $0)) }, retimeBPM: d.bpm),
+           let ec = MidiFile.load(data: ex) {
+            let onGrid = Double(ec.notes.filter { abs($0.start * 4 - ($0.start * 4).rounded()) < 0.15 }.count) / Double(ec.notes.count)
+            check(onGrid > 0.9, "export recalé : \(Int(onGrid * 100)) % des notes sur la grille")
+            check(abs(ec.tempo.initialBPM - d.bpm) < 0.01 && !ec.tempo.isVariable, "export recalé : tempo \(ec.tempo.initialBPM) BPM")
+            check(ec.notes.allSatisfy { $0.start >= 0 } && ec.notes.count == c.notes.count, "export recalé : toutes les notes, aucune avant 0")
+            let firstBar = ec.notes.filter { $0.pitch == 36 }.map(\.start).min() ?? -1
+            check(abs(firstBar / 4 - (firstBar / 4).rounded()) < 0.05, "export recalé : les temps forts tombent en début de mesure (\(firstBar))")
+        } else { check(false, "export recalé illisible") }
+    }
+}
+// un MIDI propre (notes sur sa grille) n'est pas touché
+let clean = MidiFile.load(data: makeTranscription(bpm: 120, origin: 0, seconds: 40, fileBPM: 120, jitter: 0, onGrid: true))!
+if let d = MidiTempoDetector.detect(onsets(clean)) {
+    check(!MidiTempoDetector.shouldReplace(fileTempo: clean.tempo, onsets: onsets(clean), detected: d), "MIDI propre à 120 : tempo du fichier conservé")
+}
+// ni un MIDI à tempo variable
+check(!MidiTempoDetector.shouldReplace(fileTempo: MidiFile.load(data: midiData)!.tempo, onsets: onsets(MidiFile.load(data: midiData)!),
+                                       detected: .init(bpm: 100, origin: 0, alignment: 1)), "MIDI à tempo variable : tempo du fichier conservé")
 
 // --- décodage MIDI (UMP, MIDI 1.0)
 func ev(_ w: UInt32) -> String { MidiInput.decode(w).map { String(describing: $0) } ?? "nil" }

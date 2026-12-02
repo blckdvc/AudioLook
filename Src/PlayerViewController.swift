@@ -452,8 +452,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         sourceDuration = midi.duration
         // notes placées sur l'échelle de temps du lecteur (carte des tempos) : synchrones avec le son
         waveform.notes = midi.rawNotes.map { n in
-            let s = midi.fraction(ofBeat: n.start)
-            return PRNote(start: s, dur: max(midi.fraction(ofBeat: n.start + n.dur) - s, 0.0015), pitch: n.pitch)
+            let s = midi.fraction(ofFileBeat: n.start)
+            return PRNote(start: s, dur: max(midi.fraction(ofFileBeat: n.start + n.dur) - s, 0.0015), pitch: n.pitch)
         }
         titleLabel.stringValue = url.lastPathComponent
         infoLabel.stringValue = describeMidi(url, notes: midi.rawNotes.count)
@@ -754,7 +754,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         tgtField.stringValue = "\(Int(targetBPM))"
         if tgtField.currentEditor() == nil { tgtField.fitWidth(minimum: 40) }
         if pitchValue.currentEditor() == nil { pitchValue.fitWidth(minimum: 30) }
-        if isMidi { beatsField.stringValue = "\(Int(midi.beat(atFraction: 1).rounded()))" }
+        if isMidi { beatsField.stringValue = "\(Int((midi.beat(atFraction: 1) - midi.beat(atFraction: 0)).rounded()))" }
         else if sourceDuration > 0 { beatsField.stringValue = "\(Int((sourceBPM * sourceDuration / 60).rounded()))" }
     }
     /// Temps en grand, durée de la région en petit (« 0:00.6 / 0:01.1 »).
@@ -786,7 +786,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
     private func describeMidi(_ url: URL, notes: Int) -> String {
         var parts = ["MIDI", "\(notes) " + Lang.t("notes", "notes"), fmt(midi.duration),
-                     midi.tempo.isVariable ? "\(Int(sourceBPM)) BPM " + Lang.t("(variable tempo)", "(tempo variable)") : "≈\(Int(sourceBPM)) BPM"]
+                     midi.tempoDetected ? "\(Int(sourceBPM)) BPM " + Lang.t("(detected)", "(détecté)")
+                        : midi.tempo.isVariable ? "\(Int(sourceBPM)) BPM " + Lang.t("(variable tempo)", "(tempo variable)") : "≈\(Int(sourceBPM)) BPM"]
         if siblings.count > 1 { parts.append("\(index+1)/\(siblings.count)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }

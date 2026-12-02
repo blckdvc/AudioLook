@@ -38,6 +38,12 @@ struct TempoMap {
         points = pts
     }
 
+    /// Tempo constant dont le temps 0 tombe à `origin` secondes (tempo détecté : les temps
+    /// d'avant l'origine ont des positions négatives).
+    init(bpm: Double, origin: Double) {
+        points = [Point(beat: 0, bpm: bpm, sec: origin)]
+    }
+
     var initialBPM: Double { points[0].bpm }
     /// Le tempo change-t-il au cours du morceau ?
     var isVariable: Bool { points.contains { abs($0.bpm - points[0].bpm) > 0.01 } }
@@ -170,8 +176,12 @@ enum MidiFile {
     /// `regionBeats` (en beats, timestamps recalés à 0). On préserve les messages de canal
     /// (changements d'instrument, CC, pitch-bend), la carte des tempos (multipliée par
     /// `tempoScale`) et les signatures rythmiques.
+    ///
+    /// `retime` (tempo détecté) : convertit un beat du fichier en beat du tempo détecté ; la
+    /// séquence est alors écrite à `retimeBPM` (× `tempoScale`), recalée sur ses mesures.
     static func transformedData(base: Data, semitones: Int, regionBeats: (a: Double, b: Double)?,
-                                tempoScale: Double = 1, channelVolume: Int? = nil) -> Data? {
+                                tempoScale: Double = 1, channelVolume: Int? = nil,
+                                retime: ((Double) -> Double)? = nil, retimeBPM: Double? = nil) -> Data? {
         var srcOpt: MusicSequence?
         guard NewMusicSequence(&srcOpt) == noErr, let src = srcOpt else { return nil }
         defer { DisposeMusicSequence(src) }
@@ -185,13 +195,18 @@ enum MidiFile {
 
         let aB = regionBeats?.a ?? 0
         let bB = regionBeats?.b ?? Double.greatestFiniteMagnitude
-        let shift = aB
         let scale = tempoScale > 0 ? tempoScale : 1
+        // position d'arrivée d'un instant du fichier (identité, sauf tempo détecté)
+        let T: (Double) -> Double = retime ?? { $0 }
+        // décalage : début de la région ; export complet recalé → première mesure entière
+        let shift: Double = regionBeats != nil ? T(aB) : (retime != nil ? (min(0, T(0)) / 4).rounded(.down) * 4 : 0)
 
         // Tempo : celui en vigueur au début de la région à t = 0, puis les changements suivants.
         var srcTempoOpt: MusicTrack?, dstTempoOpt: MusicTrack?
         MusicSequenceGetTempoTrack(dst, &dstTempoOpt)
-        if MusicSequenceGetTempoTrack(src, &srcTempoOpt) == noErr, let srcTempo = srcTempoOpt, let dstTempo = dstTempoOpt {
+        if let rb = retimeBPM, let dstTempo = dstTempoOpt {
+            MusicTrackNewExtendedTempoEvent(dstTempo, 0, rb * scale)
+        } else if MusicSequenceGetTempoTrack(src, &srcTempoOpt) == noErr, let srcTempo = srcTempoOpt, let dstTempo = dstTempoOpt {
             let map = tempoMap(srcTempo)
             MusicTrackNewExtendedTempoEvent(dstTempo, 0, map.bpm(atBeat: aB) * scale)
             for p in map.points where p.beat > aB + 1e-9 && p.beat < bB {
@@ -226,12 +241,14 @@ enum MidiFile {
                     let p = Int(m.note) + semitones
                     guard p >= 0 && p <= 127 else { return }
                     m.note = UInt8(p)
-                    if regionBeats != nil { m.duration = Float32(min(Double(m.duration), bB - ts)) }
-                    MusicTrackNewMIDINoteEvent(dstTrack, max(0, ts - shift), &m)
+                    var end = ts + Double(m.duration)
+                    if regionBeats != nil { end = min(end, bB) }
+                    m.duration = Float32(max(0.001, T(end) - T(ts)))
+                    MusicTrackNewMIDINoteEvent(dstTrack, max(0, T(ts) - shift), &m)
                 case kMusicEventType_MIDIChannelMessage:
                     guard ts <= bB else { return }
                     var c = dp.load(as: MIDIChannelMessage.self)
-                    MusicTrackNewMIDIChannelEvent(dstTrack, max(0, ts - shift), &c)
+                    MusicTrackNewMIDIChannelEvent(dstTrack, max(0, T(ts) - shift), &c)
                 default:
                     break
                 }
