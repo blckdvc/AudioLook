@@ -11,6 +11,7 @@ All notable changes to **AudioLook**.
   - MIDI files made in a DAW, whose notes already sit on their own grid, keep their tempo.
   - The exported `.mid` is written at the detected tempo with the notes moved onto its bars, so
     it lines up in Logic.
+- MIDI export writes every position on the file's tick grid, so re-timed notes do not drift.
 
 ## 1.5.3 — 2026-12-02
 - **MIDI files with tempo changes now stay in sync.** The piano roll, the playhead, the A/B loop,
