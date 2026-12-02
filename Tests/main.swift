@@ -253,7 +253,9 @@ if let mf = MidiFile.load(data: midiData) {
 }
 
 // --- Détection du tempo (MIDI converti depuis l'audio : tempo factice à 120)
+var lastRawTimes: [Double] = []
 func makeTranscription(bpm: Double, origin: Double, seconds: Double, fileBPM: Double, jitter: Double, onGrid: Bool) -> Data {
+    lastRawTimes = []
     var seqOpt: MusicSequence?
     NewMusicSequence(&seqOpt)
     let seq = seqOpt!
@@ -269,6 +271,7 @@ func makeTranscription(bpm: Double, origin: Double, seconds: Double, fileBPM: Do
         if k % 4 == 0 || Double.random(in: 0..<1, using: &rng) < 0.45 {
             let t = origin + Double(k) * sp + (onGrid ? 0 : Double.random(in: -jitter...jitter, using: &rng))
             let beat = t * fileBPM / 60
+            lastRawTimes.append(t)
             let pitch: UInt8 = k % 4 == 0 ? (k % 16 == 0 ? 36 : 48) : UInt8.random(in: 55...80, using: &rng)
             var m = MIDINoteMessage(channel: 0, note: pitch, velocity: k % 16 == 0 ? 120 : UInt8.random(in: 50...100, using: &rng), releaseVelocity: 0, duration: Float32(sp * 0.9 * fileBPM / 60))
             MusicTrackNewMIDINoteEvent(tOpt!, max(0, beat), &m)
@@ -293,6 +296,10 @@ for (trueBPM, origin) in [(93.7, 0.37), (128.0, 1.1), (74.2, 0.05), (145.0, 0.6)
         print("DIAG n=\(on.count) notes=\(c.notes.count) tempo=\(c.tempo.points.map { ($0.beat, $0.bpm, $0.sec) }) first=\(on.prefix(5).map { String(format: "%.4f", $0.t) })")
         print("DIAG R 93.60 \(coh(93.6)) 93.70 \(coh(93.7)) 93.79 \(coh(93.79)) 93.90 \(coh(93.9))")
         print("DIAG starts \(c.notes.prefix(6).map { String(format: "%.4f", $0.start) })")
+        func cohRaw(_ x: Double) -> Double { let w = 2 * Double.pi / (60 / x / 4); var re = 0.0, im = 0.0; for t in lastRawTimes { re += cos(w * t); im += sin(w * t) }; return hypot(re, im) }
+        print("DIAG raw n=\(lastRawTimes.count) R 93.70 \(cohRaw(93.7)) 93.79 \(cohRaw(93.79))")
+        let loaded = on.map(\.t).sorted(), raw = lastRawTimes.sorted()
+        print("DIAG last raw \(raw.suffix(3)) loaded \(loaded.suffix(3))")
     }
     let t0 = Date()
     guard let d = MidiTempoDetector.detect(on) else { check(false, "tempo \(trueBPM) : rien détecté"); continue }
