@@ -103,7 +103,7 @@ enum MidiTempoDetector {
             for o in sample { re += cos(w * o.t); im += sin(w * o.t) }
             return (hypot(re, im), re, im)
         }
-        var best: (align: Double, bpm: Double, offset: Double)?
+        var refined: [(bpm: Double, r: Double, offset: Double)] = []
         for c in candidates.sorted() {
             var bestR = -1.0, bestB = c, bestRe = 0.0, bestIm = 0.0
             for (lo, hi, step) in [(c * 0.985, c * 1.015, 0.05), (-0.06, 0.06, 0.005)] {
@@ -118,12 +118,23 @@ enum MidiTempoDetector {
             let sp = 60 / bestB / 4
             var off = atan2(bestIm, bestRe) / (2 * Double.pi) * sp
             off = off.truncatingRemainder(dividingBy: sp); if off < 0 { off += sp }
-            let a = alignment(sample, bpm: bestB, offset: off)
+            refined.append((bestB, bestR, off))
+        }
+        // Tempos quasi identiques (< 2 %) : on garde le plus cohérent.
+        var distinct: [(bpm: Double, r: Double, offset: Double)] = []
+        for x in refined.sorted(by: { $0.r > $1.r }) where !distinct.contains(where: { abs($0.bpm / x.bpm - 1) < 0.02 }) {
+            distinct.append(x)
+        }
+        // Entre tempos différents (double, moitié, 3/2…) : le mieux aligné sur sa grille ;
+        // à alignement voisin, le plus proche de 110 BPM.
+        var best: (align: Double, bpm: Double, offset: Double)?
+        for x in distinct {
+            let a = alignment(sample, bpm: x.bpm, offset: x.offset)
             if let cur = best {
-                let closer = abs(log2(bestB / 110)) < abs(log2(cur.bpm / 110))
-                if a > cur.align + 0.03 || (abs(a - cur.align) <= 0.03 && closer) { best = (a, bestB, off) }
+                let closer = abs(log2(x.bpm / 110)) < abs(log2(cur.bpm / 110))
+                if a > cur.align + 0.03 || (abs(a - cur.align) <= 0.03 && closer) { best = (a, x.bpm, x.offset) }
             } else {
-                best = (a, bestB, off)
+                best = (a, x.bpm, x.offset)
             }
         }
         guard let found = best else { return nil }

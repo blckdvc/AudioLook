@@ -294,7 +294,9 @@ for (trueBPM, origin) in [(93.7, 0.37), (128.0, 1.1), (74.2, 0.05), (145.0, 0.6)
     let beat = 60 / trueBPM
     let ph = ((d.origin - origin) / beat).truncatingRemainder(dividingBy: 1)
     let phErr = min(abs(ph), 1 - abs(ph))
-    check(abs(d.bpm - trueBPM) < 0.05, "tempo détecté \(d.bpm) BPM pour \(trueBPM) (\(ms) ms)")
+    // un tempo et son double sont tous deux justes musicalement (74 ou 148 BPM) : on vérifie la précision
+    let ratio = [1.0, 2.0, 0.5].min { abs(d.bpm / trueBPM - $0) < abs(d.bpm / trueBPM - $1) }!
+    check(abs(d.bpm - trueBPM * ratio) < 0.05 * ratio, "tempo détecté \(d.bpm) BPM pour \(trueBPM)\(ratio == 1 ? "" : " (×\(ratio))") (\(ms) ms)")
     check(phErr < 0.03, "tempo \(trueBPM) : temps calés (écart \(String(format: "%.3f", phErr)) temps)")
     check(MidiTempoDetector.shouldReplace(fileTempo: c.tempo, onsets: on, detected: d), "tempo \(trueBPM) : remplace le tempo factice du fichier")
     if trueBPM == 93.7 {
