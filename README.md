@@ -32,12 +32,21 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
   A and B** to slide the whole region (freely, or snapped to the grid).
 - **Tempo (BPM)**: automatic detection + match to a target BPM (pitch unchanged).
   The source BPM ("original" in the Tempo tile) is editable, or enter the loop's length in beats.
+  A tempo written in the file name (`Guitar 112 BPM Dm.wav`, `loop_120bpm.wav`) is used as is,
+  instead of the detection.
+- **Lock the tempo** (padlock in the Tempo tile): every file you browse plays at your song's
+  tempo, instead of going back to its own.
+- **Key from the file name** (`Dm`, `F#min`, `Bb`, `A minor`) shown in the info line, with the key
+  you hear once transposed (`Dm → Em`).
 - **Transposition** −24…+24 semitones (tempo unchanged).
 - **MIDI keyboard**: play the A/B region as a sampler, from a MIDI keyboard or from a DAW track;
   the playhead follows the note you play (see below).
 - **Magnetic grid** (1/16, 1/8, 1/4, bar) derived from the BPM, switched on with **Snap**.
 - **Attack preserved** at the loop start (no fade over the first transient — the kick stays punchy).
 - **Volume**; click any large value to type it, double-click a slider to reset it.
+- **Same volume** (speaker button next to the volume): every file plays at the same loudness, so
+  a louder sample doesn't sound better just because it's louder. The gain applied shows in the
+  info line, and the drag export uses it too. It never pushes peaks above −1 dBFS.
 - **Original** to compare with the unprocessed file.
 - Window **opacity** (100 % to 50 %) from the menu bar icon's menu.
 - **Follow the Finder selection**: selecting an audio file opens and plays it automatically;
@@ -45,8 +54,11 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - **Export**: **drag the waveform** straight into any DAW (or the Finder) — drop it exactly
   where you want it in the arrangement. The exported WAV (24-bit) includes the applied pitch and
   tempo, and, if the A/B loop isn't the whole file, contains only the segment between the markers.
-- Settings **kept from one file to the next** (volume / pitch / Original). The tempo resets to
-  each sample's own detected BPM.
+- Settings **kept from one file to the next** (volume / pitch / Original / Same volume). The tempo
+  resets to each sample's own BPM, unless it is locked.
+- **Keyboard** (in the AudioLook window): ← → previous / next file in the folder, ↑ ↓ transpose by
+  a semitone, Return replays from A, Space plays / pauses, L toggles the loop, Esc closes.
+- **Open at Login** from the menu bar icon's menu.
 
 ### In pictures
 

@@ -2,6 +2,19 @@
 
 All notable changes to **AudioLook**.
 
+## 1.6.0 — 2026-12-03
+- **Same volume.** A new speaker button next to the volume plays every file at the same
+  loudness, so you compare sounds, not levels. The gain shows in the info line (for example
+  **−6.2 dB**) and the drag export uses it too. A boost never pushes peaks above −1 dBFS.
+- **Lock the tempo.** The padlock in the Tempo tile keeps the target tempo from one file to the
+  next: browse loops and hear each one at your song's tempo.
+- **Tempo from the file name.** A file named `Drum Loop 105 BPM.wav` or `loop_120bpm.wav` plays
+  at that tempo instead of the detected one (and loads faster). The info line drops the **≈**.
+- **Key from the file name.** `Dm`, `F#min`, `Bb` or `A minor` in the name shows in the info line,
+  with the key you hear once transposed (`Dm → Em`).
+- **Keyboard:** ↑ ↓ transpose by a semitone, Return replays from the start of the loop.
+- **Open at Login** in the menu bar icon's menu.
+
 ## 1.5.4 — 2026-12-02
 - **Automatic tempo detection for MIDI files converted from audio.** Such files (from
   transcription tools or conversion websites) carry a placeholder tempo, often 120, and their

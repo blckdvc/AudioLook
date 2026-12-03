@@ -1,5 +1,6 @@
 import Cocoa
 import Carbon.HIToolbox
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windowController: NSWindowController?
@@ -12,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastLoadedPath: String?
     private var followItem: NSMenuItem?
     private var autoUpdateItem: NSMenuItem?
+    private var loginItem: NSMenuItem?
     private var opacityItems: [NSMenuItem] = []
     private let opacityKey = "windowOpacity"
     /// Opacité de la fenêtre (réglée depuis le menu de la barre des menus).
@@ -70,6 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let midiCh = NSMenuItem(title: Lang.t("MIDI Channel", "Canal MIDI"), action: nil, keyEquivalent: "")
         midiChannelMenu.delegate = self; midiCh.submenu = midiChannelMenu
         menu.addItem(midiCh)
+        menu.addItem(.separator())
+        // Ouvrir à la connexion : l'app vit dans la barre des menus, elle est prête dès l'ouverture de session
+        let login = NSMenuItem(title: Lang.t("Open at Login", "Ouvrir à la connexion"), action: #selector(toggleOpenAtLogin), keyEquivalent: "")
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(login); loginItem = login
         menu.addItem(.separator())
         menu.addItem(withTitle: Lang.t("Check for Updates…", "Rechercher les mises à jour…"), action: #selector(checkForUpdates), keyEquivalent: "")
         let auto = NSMenuItem(title: Lang.t("Check Automatically", "Vérifier automatiquement"), action: #selector(toggleAutoUpdate), keyEquivalent: "")
@@ -147,6 +154,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleFollow() {
         followSelection.toggle()
         followItem?.state = followSelection ? .on : .off
+    }
+
+    @objc private func toggleOpenAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() } else { try service.register() }
+        } catch {
+            // refusé (app hors d'Applications, ou à valider par l'utilisateur) : on ouvre les réglages
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        loginItem?.state = service.status == .enabled ? .on : .off
     }
 
     @objc private func checkForUpdates() {

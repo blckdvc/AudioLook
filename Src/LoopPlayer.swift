@@ -17,6 +17,9 @@ final class LoopPlayer: PlaybackEngine {
     private(set) var rate: Float = 1
     private(set) var transpose: Float = 0
     var bypass = false            // désactive pitch/stretch (joue l'original)
+    /// Gain de « lecture au même volume » (1 = inchangé), appliqué au rendu : lecture, clavier MIDI
+    /// et export l'entendent tous de la même façon. Changer ce gain demande un `reprocess()`.
+    var levelGain: Float = 1
     private var effRate: Float { bypass ? 1 : rate }
     private var effSemi: Float { bypass ? 0 : transpose }
     var volume: Float {
@@ -63,7 +66,7 @@ final class LoopPlayer: PlaybackEngine {
         loopA = 0; loopB = 1; pausedGlobal = 0   // la région A/B se réinitialise, pas les traitements
         format = AVAudioFormat(standardFormatWithSampleRate: src.sampleRate,
                                channels: AVAudioChannelCount(src.channels))
-        processed = SampleProcessor.render(src, from: 0, to: src.frameCount, rate: effRate, semitones: effSemi)
+        processed = Self.scaled(SampleProcessor.render(src, from: 0, to: src.frameCount, rate: effRate, semitones: effSemi), by: levelGain)
         if let fmt = format {
             if node.engine == nil { engine.attach(node) }
             engine.disconnectNodeOutput(node)
@@ -89,11 +92,11 @@ final class LoopPlayer: PlaybackEngine {
         guard let src = source else { return }
         renderToken += 1
         let token = renderToken
-        let r = effRate, t = effSemi
+        let r = effRate, t = effSemi, gain = levelGain
         let wasPlaying = isPlaying
         let g = currentGlobal
         renderQueue.async { [weak self] in
-            let buf = SampleProcessor.render(src, from: 0, to: src.frameCount, rate: r, semitones: t)
+            let buf = Self.scaled(SampleProcessor.render(src, from: 0, to: src.frameCount, rate: r, semitones: t), by: gain)
             DispatchQueue.main.async {
                 guard let self, token == self.renderToken, let buf else { return }
                 self.processed = buf
@@ -368,6 +371,17 @@ final class LoopPlayer: PlaybackEngine {
         let lo = max(0, min(a, b)), hi = min(1, max(a, b))
         let af = Int((lo * Double(n)).rounded())
         let bf = max(af + 1, Int((hi * Double(n)).rounded()))
-        return SampleProcessor.render(src, from: af, to: bf, rate: effRate, semitones: effSemi)
+        return Self.scaled(SampleProcessor.render(src, from: af, to: bf, rate: effRate, semitones: effSemi), by: levelGain)
+    }
+
+    /// Multiplie le buffer par `gain` (sur place ; rien à faire à 1).
+    private static func scaled(_ buf: AVAudioPCMBuffer?, by gain: Float) -> AVAudioPCMBuffer? {
+        guard let buf, abs(gain - 1) > 1e-4, let d = buf.floatChannelData else { return buf }
+        let n = Int(buf.frameLength)
+        for c in 0..<Int(buf.format.channelCount) {
+            let p = d[c]
+            for i in 0..<n { p[i] *= gain }
+        }
+        return buf
     }
 }

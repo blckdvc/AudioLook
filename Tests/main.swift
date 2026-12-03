@@ -2,7 +2,7 @@ import AVFoundation
 import AudioToolbox
 
 // Tests du sampler MIDI, rendus hors-ligne (aucune carte son ni clavier nécessaires) :
-// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift -framework AVFoundation -framework CoreMIDI
+// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift Src/SampleHints.swift Src/LoudnessMatch.swift -framework AVFoundation -framework CoreMIDI
 
 var failures = 0
 func check(_ ok: Bool, _ msg: String) {
@@ -392,6 +392,33 @@ check(NoteName.parse("a-1") == 21 && NoteName.parse("C-2") == 0 && NoteName.pars
 check(NoteName.parse("D") == 62, "saisie sans octave → octave 3")
 check(NoteName.parse("H2") == nil && NoteName.parse("") == nil && NoteName.parse("A9") == nil && NoteName.parse("128") == nil, "saisie illisible ou hors limites refusée")
 check((0...127).allSatisfy { NoteName.parse(NoteName.name($0)) == $0 }, "saisie : chaque nom affiché se relit")
+
+// --- Nom du fichier : tempo et tonalité
+check(SampleHints.bpm(fromName: "Guitar Harmonics 112 BPM Dm") == 112, "nom : « 112 BPM » → 112")
+check(SampleHints.bpm(fromName: "drum_loop_120bpm") == 120 && SampleHints.bpm(fromName: "BPM90_perc") == 90, "nom : « 120bpm », « BPM90 »")
+check(SampleHints.bpm(fromName: "Pad 87.5 bpm") == 87.5, "nom : tempo décimal 87.5")
+check(SampleHints.bpm(fromName: "Kick 808") == nil && SampleHints.bpm(fromName: "Wrenfield Drums 120") == nil, "nom : un nombre seul n'est pas un tempo")
+check(SampleHints.key(fromName: "Guitar Harmonics 112 BPM Dm")?.name == "Dm", "nom : tonalité « Dm »")
+check(SampleHints.key(fromName: "Keys_F#min_100")?.name == "F#m" && SampleHints.key(fromName: "Brass Bb 90bpm")?.name == "Bb", "nom : « F#min », « Bb »")
+check(SampleHints.key(fromName: "Strings A minor")?.name == "Am" && SampleHints.key(fromName: "Choir C major")?.name == "C", "nom : « A minor », « C major »")
+check(SampleHints.key(fromName: "Bass Take A") == nil && SampleHints.key(fromName: "Amb Texture") == nil && SampleHints.key(fromName: "Bbass loop") == nil, "nom : pas de fausse tonalité")
+check(SampleHints.key(fromName: "x Dm")?.transposed(2).name == "Em" && SampleHints.key(fromName: "x Ebm")?.transposed(-1).name == "Dm", "tonalité transposée")
+
+// --- Même volume : deux sinus à 12 dB d'écart sont ramenés au même niveau
+func sineFrames(_ amp: Float, seconds: Double = 1, rate: Double = 44_100) -> [[Float]] {
+    let n = Int(seconds * rate)
+    let ch = (0..<n).map { amp * Float(sin(2 * Double.pi * 440 * Double($0) / rate)) }
+    return [ch, ch]
+}
+let gLoud = LoudnessMatch.gain(frames: sineFrames(0.8), sampleRate: 44_100)
+let gSoft = LoudnessMatch.gain(frames: sineFrames(0.2), sampleRate: 44_100)
+check(abs(LoudnessMatch.dB(gSoft) - LoudnessMatch.dB(gLoud) - 12) < 0.3, "même volume : 12 dB de plus pour le son 4× plus faible (\(LoudnessMatch.dB(gLoud)) / \(LoudnessMatch.dB(gSoft)) dB)")
+check(0.8 * gLoud <= 0.9 && 0.2 * gSoft <= 0.9, "même volume : la crête reste sous −1 dBFS")
+check(LoudnessMatch.gain(frames: [[Float](repeating: 0, count: 44_100)], sampleRate: 44_100) == 1, "même volume : silence inchangé")
+// un son court suivi de silence n'est pas jugé plus faible que le même son sans silence
+let short = sineFrames(0.3, seconds: 0.5)
+let padded = short.map { $0 + [Float](repeating: 0, count: 88_200) }
+check(abs(LoudnessMatch.dB(LoudnessMatch.gain(frames: short, sampleRate: 44_100)) - LoudnessMatch.dB(LoudnessMatch.gain(frames: padded, sampleRate: 44_100))) < 0.5, "même volume : les silences ne comptent pas")
 
 // --- CoreMIDI : création du client, du port et du port virtuel « AudioLook »
 let input = MidiInput()
