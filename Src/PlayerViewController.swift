@@ -25,6 +25,24 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private var sourceBPM: Double = 120
     private var targetBPM: Double = 120
     private var sourceDuration: Double = 0
+    private var bpmFromName = false              // tempo lu dans le nom du fichier (« 112 BPM »)
+    private var fileKey: SampleHints.Key?        // tonalité lue dans le nom du fichier (« Dm »)
+    /// Tempo verrouillé : le tempo cible reste le même d'un fichier à l'autre (le tempo du morceau).
+    private let tempoLockButton = RoundButton()
+    private let tempoLockKey = "tempoLock", lockedBPMKey = "lockedBPM"
+    private var tempoLocked: Bool {
+        get { !DemoData.isEnabled && UserDefaults.standard.bool(forKey: tempoLockKey) }
+        set { if !DemoData.isEnabled { UserDefaults.standard.set(newValue, forKey: tempoLockKey) } }
+    }
+    private var lockedBPM: Double {
+        get { let v = UserDefaults.standard.double(forKey: lockedBPMKey); return v >= 40 ? v : 120 }
+        set { if !DemoData.isEnabled { UserDefaults.standard.set(newValue, forKey: lockedBPMKey) } }
+    }
+
+    // Lecture au même volume (chaque fichier ramené au même niveau)
+    private let levelButton = RoundButton()
+    private let matchLevelKey = "matchLevel"
+    private var matchGain: Float = 1             // gain calculé pour le fichier en cours
 
     // Grille
     private let gridToggle = NSSwitch()
@@ -117,8 +135,12 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         volSlider.onReset = { [weak self] in self?.resetVol() }
         volSlider.toolTip = Lang.t("Volume · double-click to reset", "Volume · double-clic pour revenir à 100 %")
         volSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
-        let volIcon = icon("speaker.wave.2.fill", 12)
-        let right = hstack([flex(), bypassButton, spacer(4), volIcon, volSlider], 8); right.alignment = .centerY
+        configureRound(levelButton, "speaker.wave.2.fill", #selector(toggleMatchLevel), size: 26, point: 11)
+        levelButton.setButtonType(.pushOnPushOff)
+        levelButton.state = (!DemoData.isEnabled && UserDefaults.standard.bool(forKey: matchLevelKey)) ? .on : .off
+        levelButton.toolTip = Lang.t("Same volume: every file plays at the same loudness, so the loudest one doesn't sound “better” (also in the drag export)",
+                                     "Même volume : chaque fichier est joué au même niveau, le plus fort ne paraît pas « meilleur » (aussi à l'export par glisser)")
+        let right = hstack([flex(), bypassButton, spacer(2), levelButton, volSlider], 6); right.alignment = .centerY
         let left = hstack([timeLabel, flex()], 0); left.alignment = .centerY
         let transport = hstack([left, center, right], 12); transport.alignment = .centerY
         transport.distribution = .fill
@@ -160,8 +182,13 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         pitchValue.toolTip = Lang.t("Transposition in semitones", "Transposition en demi-tons")
         beatsField.toolTip = Lang.t("Number of beats in the loop (adjusts the source BPM)", "Nombre de temps de la boucle (ajuste le BPM d'origine)")
 
+        configureRound(tempoLockButton, "lock.open", #selector(toggleTempoLock), size: 20, point: 10)
+        tempoLockButton.setButtonType(.pushOnPushOff)
+        tempoLockButton.state = tempoLocked ? .on : .off
+        tempoLockButton.toolTip = Lang.t("Lock the tempo: the next files play at this tempo too (your song's tempo)",
+                                         "Verrouiller le tempo : les fichiers suivants sont joués à ce tempo aussi (celui de votre morceau)")
         let tempoTile = tile(
-            header: [tileTitle(Lang.t("Tempo", "Tempo")), flex(), unitLabel(Lang.t("original", "d'origine")), srcBPMField],
+            header: [tileTitle(Lang.t("Tempo", "Tempo")), tempoLockButton, flex(), unitLabel(Lang.t("original", "d'origine")), srcBPMField],
             value: [tgtField, unitLabel("BPM", 12)],
             control: tgtSlider,
             caption: [beatsField, unitLabel(Lang.t("beats · double-click to reset", "temps · double-clic : origine"))],
@@ -374,6 +401,14 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             .foregroundColor: on ? NSColor.white : NSColor.secondaryLabelColor])
         bypassButton.fillColor = on ? .controlAccentColor : UIStyle.surface
         bypassButton.strokeColor = on ? .clear : UIStyle.line
+        let level = levelButton.state == .on
+        levelButton.image = sym(level ? "speaker.wave.2.circle.fill" : "speaker.wave.2.fill")
+        levelButton.contentTintColor = level ? .controlAccentColor : .secondaryLabelColor
+        levelButton.fillColor = level ? UIStyle.regionTint : .clear
+        let locked = tempoLockButton.state == .on
+        tempoLockButton.image = sym(locked ? "lock.fill" : "lock.open")
+        tempoLockButton.contentTintColor = locked ? .controlAccentColor : .tertiaryLabelColor
+        tempoLockButton.fillColor = locked ? UIStyle.regionTint : .clear
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             midiDot.layer?.backgroundColor = (midiToggle.state == .on ? NSColor.systemGreen : NSColor.tertiaryLabelColor).cgColor
         }
@@ -406,18 +441,28 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
 
     private func loadAudio(_ url: URL) {
         volSlider.isEnabled = true
+        levelButton.isEnabled = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let src = SampleProcessor.read(url: url) else {
                 DispatchQueue.main.async { self?.titleLabel.stringValue = Lang.t("Can't play this file", "Lecture impossible") }; return
             }
-            let bpm = BPMDetector.detect(src)
+            // tempo écrit dans le nom (« 112 BPM ») : plus sûr que la détection, et plus rapide
+            let name = url.deletingPathExtension().lastPathComponent
+            let named = SampleHints.bpm(fromName: name)
+            let bpm = named ?? BPMDetector.detect(src)
+            let gain = LoudnessMatch.gain(frames: src.frames, sampleRate: src.sampleRate)
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.currentURL == url else { return }
                 self.sourceDuration = Double(src.frameCount) / src.sampleRate
                 self.sourceBPM = bpm
-                self.targetBPM = bpm                 // chaque sample repart à son tempo natif
-                self.tgtSlider.doubleValue = bpm
+                self.bpmFromName = named != nil
+                self.fileKey = SampleHints.key(fromName: name)
+                self.matchGain = gain
+                // chaque sample repart à son tempo natif, sauf si le tempo du morceau est verrouillé
+                self.targetBPM = self.tempoLocked ? self.lockedBPM : bpm
+                self.tgtSlider.doubleValue = self.targetBPM
                 // applique les traitements courants AVANT le rendu
+                self.player.levelGain = self.levelButton.state == .on ? gain : 1
                 self.player.bypass = (self.bypassButton.state == .on)
                 self.player.setRate(Float(self.rateFromBPM()))
                 self.player.setTranspose(Float(self.pitchSlider.doubleValue.rounded()))
@@ -426,7 +471,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
                 self.player.onReprocessed = { [weak self] in self?.refresh() }
                 self.player.onStateChange = { [weak self] in self?.refresh() }
                 self.titleLabel.stringValue = url.lastPathComponent
-                self.infoLabel.stringValue = self.describe(url, src)
+                self.updateInfo()
                 self.analyzer.analyze(url: url) { [weak self] r in self?.waveform.maxv = r.maxv; self?.waveform.minv = r.minv; self?.waveform.rms = r.rms }
                 self.updateGrid(); self.startTimer(); self.refresh()
                 self.updateSamplerArming()
@@ -438,6 +483,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     // (Le volume maître ne s'applique pas à l'AVMIDIPlayer → champ désactivé.)
     private func loadMidi(_ url: URL) {
         volSlider.isEnabled = true
+        levelButton.isEnabled = false                // les fichiers MIDI n'ont pas de niveau à mesurer
         midi.volume = Float(volSlider.doubleValue)
         midi.bypass = (bypassButton.state == .on)
         midi.setTranspose(Float(pitchSlider.doubleValue.rounded()))
@@ -446,8 +492,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             titleLabel.stringValue = Lang.t("Can't play this file", "Lecture impossible"); return
         }
         sourceBPM = midi.sourceBPM.rounded()
-        targetBPM = sourceBPM
-        tgtSlider.doubleValue = sourceBPM
+        bpmFromName = false; fileKey = nil
+        targetBPM = tempoLocked ? lockedBPM : sourceBPM
+        tgtSlider.doubleValue = targetBPM
         midi.setRate(Float(rateFromBPM()))
         sourceDuration = midi.duration
         // notes placées sur l'échelle de temps du lecteur (carte des tempos) : synchrones avec le son
@@ -503,6 +550,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         return targetBPM / sourceBPM
     }
     private func applyTempo() {
+        if tempoLocked { lockedBPM = targetBPM }
         active.setRate(Float(rateFromBPM()))
         updateGrid(); updateValues(); scheduleReprocess()
     }
@@ -523,6 +571,20 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         focusWave()
     }
     private func resetTempo() { targetBPM = sourceBPM; tgtSlider.doubleValue = targetBPM; applyTempo() }
+    @objc private func toggleTempoLock() {
+        tempoLocked = tempoLockButton.state == .on
+        if tempoLocked { lockedBPM = targetBPM }
+        styleTransport(); focusWave()
+    }
+
+    // MARK: Même volume
+    @objc private func toggleMatchLevel() {
+        let on = levelButton.state == .on
+        if !DemoData.isEnabled { UserDefaults.standard.set(on, forKey: matchLevelKey) }
+        player.levelGain = on ? matchGain : 1
+        if !isMidi { player.reprocess() }
+        updateInfo(); styleTransport(); focusWave()
+    }
 
     // MARK: Grille
     @objc private func gridChanged() { updateGrid(); updateGridLabel() }
@@ -553,11 +615,18 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         active.bypass = on
         for v in [srcBPMField, tgtField, beatsField] { v.isEnabled = !on }
         tgtSlider.isEnabled = !on; pitchSlider.isEnabled = !on; pitchValue.isEnabled = !on
-        active.reprocess(); updateValues(); styleTransport()
+        active.reprocess(); updateValues(); updateInfo(); styleTransport()
     }
 
     @objc private func volChanged() { active.volume = Float(volSlider.doubleValue); updateValues() }
-    @objc private func pitchChanged() { pitchSlider.doubleValue = pitchSlider.doubleValue.rounded(); active.setTranspose(Float(pitchSlider.doubleValue.rounded())); updateValues(); scheduleReprocess() }
+    @objc private func pitchChanged() { pitchSlider.doubleValue = pitchSlider.doubleValue.rounded(); active.setTranspose(Float(pitchSlider.doubleValue.rounded())); updateValues(); updateInfo(); scheduleReprocess() }
+    /// Transposition au clavier (↑ ↓), d'un demi-ton.
+    private func nudgePitch(_ d: Int) {
+        guard bypassButton.state == .off else { NSSound.beep(); return }
+        pitchSlider.doubleValue = max(-24, min(24, pitchSlider.doubleValue.rounded() + Double(d))); pitchChanged()
+    }
+    /// Rejouer depuis le début de la boucle (Retour), comme un nouveau déclenchement.
+    private func replay() { active.seek(toGlobal: active.loopEnabled ? active.loopA : 0); if !active.isPlaying { active.play(fromGlobal: nil) }; refresh() }
     private func resetVol() { volSlider.doubleValue = 1; volChanged() }
     private func resetPitch() { pitchSlider.doubleValue = 0; pitchChanged() }
 
@@ -600,6 +669,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         case 49: togglePlay()
         case 123: navigate(-1)
         case 124: navigate(1)
+        case 126: nudgePitch(1)                       // ↑ : +1 demi-ton
+        case 125: nudgePitch(-1)                      // ↓ : −1 demi-ton
+        case 36, 76: replay()                         // Retour / Entrée : rejouer depuis A
         case 53: view.window?.close()
         default:
             if e.charactersIgnoringModifiers?.lowercased() == "l" { loopButton.state = loopButton.state == .on ? .off : .on; toggleLoop() }
@@ -780,9 +852,25 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let r = (src?.sampleRate ?? 44100)/1000
         let rate = r == r.rounded() ? String(format: "%.0f kHz", r) : String(format: "%.1f kHz", r)
         let ch = (src?.channels ?? 2) == 1 ? "Mono" : Lang.t("Stereo", "Stéréo")
-        var parts = [url.pathExtension.uppercased(), rate, ch, fmt(player.duration), "≈\(Int(sourceBPM)) BPM"]
+        let bpm = sourceBPM == sourceBPM.rounded() ? "\(Int(sourceBPM))" : String(format: "%.1f", sourceBPM)
+        var parts = [url.pathExtension.uppercased(), rate, ch, fmt(Double(src?.frameCount ?? 0) / (src?.sampleRate ?? 44100)),
+                     bpmFromName ? "\(bpm) BPM" : "≈\(bpm) BPM"]
+        if let k = fileKey {
+            let st = bypassButton.state == .on ? 0 : Int(pitchSlider.doubleValue.rounded())
+            parts.append(st == 0 ? k.name : "\(k.name) → \(k.transposed(st).name)")
+        }
+        if levelButton.state == .on, abs(matchGain - 1) > 0.01 {
+            parts.append(String(format: "%+.1f dB", LoudnessMatch.dB(matchGain)))
+        }
         if siblings.count > 1 { parts.append("\(index+1)/\(siblings.count)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    /// Sous-titre de la fenêtre (infos du fichier) remis à jour.
+    private func updateInfo() {
+        guard let url = currentURL else { return }
+        if isMidi { return }
+        guard let src = player.source else { return }
+        infoLabel.stringValue = describe(url, src)
     }
     private func describeMidi(_ url: URL, notes: Int) -> String {
         var parts = ["MIDI", "\(notes) " + Lang.t("notes", "notes"), fmt(midi.duration),
