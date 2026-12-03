@@ -9,6 +9,8 @@ final class LoopPlayer: PlaybackEngine {
     /// Sampler joué au clavier MIDI (même moteur audio, même volume).
     let sampler = SamplerVoices()
     private var zoneTimer: Timer?
+    /// Relance de la lecture après un réglage de la boucle, regroupée pendant qu'on fait glisser A/B.
+    private var regionTimer: Timer?
 
     private(set) var source: AudioSource?
     private var processed: AVAudioPCMBuffer?
@@ -115,9 +117,24 @@ final class LoopPlayer: PlaybackEngine {
         guard hi - lo > 0.001 else { return }
         loopA = lo; loopB = hi
         scheduleSamplerZone()
-        var g = currentGlobal
-        if g < loopA || g > loopB { g = loopA }
-        if isPlaying { play(fromGlobal: g) } else { pausedGlobal = g }
+        guard isPlaying else {
+            var g = pausedGlobal
+            if g < loopA || g > loopB { g = loopA }
+            pausedGlobal = g
+            return
+        }
+        // Pendant qu'on fait glisser une poignée, la souris envoie des dizaines de réglages par seconde :
+        // relancer le lecteur à chacun coupait le son autant de fois (grésillement). On laisse jouer la
+        // boucle en cours et on relance une seule fois, dès que la poignée s'arrête.
+        regionTimer?.invalidate()
+        let t = Timer(timeInterval: 0.09, repeats: false) { [weak self] _ in
+            guard let self, self.isPlaying else { return }
+            var g = self.currentGlobal
+            if g < self.loopA || g > self.loopB { g = self.loopA }
+            self.play(fromGlobal: g)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        regionTimer = t
     }
 
     func setLoop(_ enabled: Bool) {
@@ -153,6 +170,7 @@ final class LoopPlayer: PlaybackEngine {
     }
 
     private func startSchedule(_ gg: Double) {
+        regionTimer?.invalidate(); regionTimer = nil
         guard let processed else { return }
         let L = processedLength
         let aF = Int((loopA * Double(L)).rounded())
@@ -170,8 +188,14 @@ final class LoopPlayer: PlaybackEngine {
             if let body0 = makeLoopBody(processed, aF: aF, bF: bF, xf: xf) {
                 let bodyLen = Int(body0.frameLength)
                 let offset = min(max(Int(((gg - loopA) * Double(L)).rounded()), 0), bodyLen - 1)
-                let body = offset > 0 ? (rotate(body0, by: offset) ?? body0) : body0
-                node.scheduleBuffer(body, at: nil, options: .loops, completionCallbackType: .dataConsumed) { _ in }
+                if offset > 0, let head = makeSub(body0, from: offset, to: bodyLen, fadeIn: true, fadeOut: false) {
+                    // reprise en cours de boucle : fin du tour en cours (fondu d'entrée, sans clic),
+                    // puis la boucle entière depuis A, qui garde son attaque intacte
+                    node.scheduleBuffer(head, at: nil, options: [], completionHandler: nil)
+                    node.scheduleBuffer(body0, at: nil, options: .loops, completionCallbackType: .dataConsumed) { _ in }
+                } else {
+                    node.scheduleBuffer(body0, at: nil, options: .loops, completionCallbackType: .dataConsumed) { _ in }
+                }
                 subLen = bodyLen; bufferStartFrame = aF; offsetInSub = offset
             }
         } else {
@@ -196,6 +220,7 @@ final class LoopPlayer: PlaybackEngine {
     }
 
     func pause() {
+        regionTimer?.invalidate(); regionTimer = nil
         guard isPlaying else { return }
         pausedGlobal = currentGlobal
         generation += 1
@@ -210,6 +235,7 @@ final class LoopPlayer: PlaybackEngine {
     }
 
     func stop() {
+        regionTimer?.invalidate(); regionTimer = nil
         generation += 1
         sampler.allNotesOff()
         node.stop(); engine.stop(); isPlaying = false
