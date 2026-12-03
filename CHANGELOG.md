@@ -3,6 +3,10 @@
 All notable changes to **AudioLook**.
 
 ## 1.6.1 — 2026-12-03
+- **No more crackling while you adjust the loop.** Dragging the A/B handles or the bar between
+  them restarted playback on every mouse movement, dozens of times a second. The loop now keeps
+  playing while you drag and switches to the new region once, as soon as the handle stops, and
+  playback resumes mid-loop with a short fade-in instead of a click.
 - **Follows the macOS accent colour live.** The play button, the waveform, the A/B handles, the
   loop and the active buttons already use the accent colour from System Settings › Appearance;
   they now switch to a new colour as soon as you change it, without quitting AudioLook. With
