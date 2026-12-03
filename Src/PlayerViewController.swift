@@ -644,6 +644,16 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupMidiInput()
+        // Couleur d'accentuation changée dans Réglages Système : les calques (boutons, tuiles) gardent
+        // une copie de leur couleur, on les repeint tous pour suivre la nouvelle couleur sans relancer.
+        accentObservers = [
+            NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.accentChanged()
+            },
+            DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("AppleColorPreferencesChangedNotification"), object: nil, queue: .main) { [weak self] _ in
+                self?.accentChanged()
+            },
+        ]
         // Espace = lecture/pause tant que la fenêtre AudioLook est active
         // (on laisse passer l'espace quand on édite un champ texte).
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
@@ -652,6 +662,17 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             if e.keyCode == 49 { self.togglePlay(); return nil }         // 49 = barre d'espace
             return e
         }
+    }
+
+    private var accentObservers: [NSObjectProtocol] = []
+    /// Repeint toute la fenêtre avec la couleur d'accentuation du système.
+    private func accentChanged() {
+        func repaint(_ v: NSView) {
+            v.needsDisplay = true; v.needsLayout = true
+            v.subviews.forEach(repaint)
+        }
+        repaint(view)
+        styleTransport()
     }
 
     override func viewDidAppear() {
@@ -884,6 +905,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         timer?.invalidate(); reprocessTimer?.invalidate(); analyzer.cancel(); player.stop(); midi.stop()
         midiIn.stop()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        for o in accentObservers { NotificationCenter.default.removeObserver(o); DistributedNotificationCenter.default().removeObserver(o) }
     }
 }
 

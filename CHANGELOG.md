@@ -2,6 +2,12 @@
 
 All notable changes to **AudioLook**.
 
+## 1.6.1 — 2026-12-03
+- **Follows the macOS accent colour live.** The play button, the waveform, the A/B handles, the
+  loop and the active buttons already use the accent colour from System Settings › Appearance;
+  they now switch to a new colour as soon as you change it, without quitting AudioLook. With
+  **Multicolour** selected, macOS gives apps blue.
+
 ## 1.6.0 — 2026-12-03
 - **Same volume.** A new speaker button next to the volume plays every file at the same
   loudness, so you compare sounds, not levels. The gain shows in the info line (for example
