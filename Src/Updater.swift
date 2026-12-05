@@ -193,9 +193,41 @@ final class Updater {
         tv.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         tv.textContainerInset = NSSize(width: 4, height: 4)
         tv.autoresizingMask = [.width]
-        tv.string = text
+        tv.textStorage?.setAttributedString(formattedNotes(text))
         scroll.documentView = tv
         return scroll
+    }
+
+    /// Le Markdown des notes (voir ReleaseNotes) mis en forme : puces en retrait, gras, code.
+    private func formattedNotes(_ markdown: String) -> NSAttributedString {
+        let size = NSFont.smallSystemFontSize
+        let regular = NSFont.systemFont(ofSize: size)
+        let bold = NSFont.boldSystemFont(ofSize: size)
+        let code = NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular)
+        let out = NSMutableAttributedString()
+        for (n, block) in ReleaseNotes.blocks(markdown).enumerated() {
+            let para = NSMutableParagraphStyle()
+            para.paragraphSpacing = block.heading ? 2 : 5
+            if n > 0 && block.heading { para.paragraphSpacingBefore = 6 }
+            var base: [NSAttributedString.Key: Any] = [.font: regular, .foregroundColor: NSColor.labelColor,
+                                                       .paragraphStyle: para]
+            if block.bullet {
+                para.tabStops = [NSTextTab(textAlignment: .left, location: 12)]
+                para.defaultTabInterval = 12
+                para.headIndent = 12
+                out.append(NSAttributedString(string: "•\t", attributes: base))
+            }
+            if block.heading { base[.font] = bold }
+            for run in ReleaseNotes.runs(block.text) {
+                var attrs = base
+                if run.code { attrs[.font] = code } else if run.bold { attrs[.font] = bold }
+                out.append(NSAttributedString(string: run.text, attributes: attrs))
+            }
+            out.append(NSAttributedString(string: "\n", attributes: base))
+        }
+        // pas de saut de ligne final (il laisserait une ligne vide en bas)
+        if out.length > 0 { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
+        return out
     }
 
     // MARK: Téléchargement

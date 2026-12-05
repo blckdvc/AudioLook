@@ -2,7 +2,7 @@ import AVFoundation
 import AudioToolbox
 
 // Tests du sampler MIDI, rendus hors-ligne (aucune carte son ni clavier nécessaires) :
-// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift Src/SampleHints.swift Src/LoudnessMatch.swift -framework AVFoundation -framework CoreMIDI
+// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift Src/SampleHints.swift Src/LoudnessMatch.swift Src/ReleaseNotes.swift -framework AVFoundation -framework CoreMIDI
 
 var failures = 0
 func check(_ ok: Bool, _ msg: String) {
@@ -419,6 +419,25 @@ check(LoudnessMatch.gain(frames: [[Float](repeating: 0, count: 44_100)], sampleR
 let short = sineFrames(0.3, seconds: 0.5)
 let padded = short.map { $0 + [Float](repeating: 0, count: 88_200) }
 check(abs(LoudnessMatch.dB(LoudnessMatch.gain(frames: short, sampleRate: 44_100)) - LoudnessMatch.dB(LoudnessMatch.gain(frames: padded, sampleRate: 44_100))) < 0.5, "même volume : les silences ne comptent pas")
+
+// --- Notes de version : lignes de suite recollées, balisage retiré
+let notes = ReleaseNotes.blocks("""
+- **No more crackling.** Dragging the handles
+  restarted playback, see `setLoop` and [the PR](https://example.com/pr).
+- Second item
+
+Plain paragraph
+on two lines.
+### Fixed
+""")
+check(notes.count == 4, "notes : 4 blocs (2 puces, 1 paragraphe, 1 titre) — \(notes.count)")
+check(notes.first?.bullet == true && notes.first?.text.contains("handles restarted") == true, "notes : ligne de suite recollée à sa puce")
+check(notes.count > 2 && notes[2].text == "Plain paragraph on two lines." && !notes[2].bullet, "notes : paragraphe recollé")
+check(notes.last?.heading == true && notes.last?.text == "Fixed", "notes : titre sans dièses")
+let runs = ReleaseNotes.runs(notes.first?.text ?? "")
+check(runs.first == ReleaseNotes.Run(text: "No more crackling.", bold: true, code: false), "notes : gras sans astérisques")
+check(runs.contains(ReleaseNotes.Run(text: "setLoop", bold: false, code: true)), "notes : code sans accents graves")
+check(runs.map(\.text).joined().hasSuffix("see setLoop and the PR."), "notes : lien réduit à son texte")
 
 // --- CoreMIDI : création du client, du port et du port virtuel « AudioLook »
 let input = MidiInput()
