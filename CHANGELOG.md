@@ -2,6 +2,11 @@
 
 All notable changes to **AudioLook**.
 
+## 1.6.2 — 2026-12-05
+- **Readable release notes in the update window.** The notes of a new version showed as raw
+  Markdown, with asterisks and lines broken in the middle of sentences. They are now laid out
+  as a list, with bold titles.
+
 ## 1.6.1 — 2026-12-03
 - **No more crackling while you adjust the loop.** Dragging the A/B handles or the bar between
   them restarted playback on every mouse movement, dozens of times a second. The loop now keeps
