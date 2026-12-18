@@ -5,7 +5,8 @@ struct PRNote { var start: Double; var dur: Double; var pitch: Int }
 
 /// Forme d'onde (audio) OU piano-roll (MIDI) : partie jouée en accent, tête de lecture,
 /// région de boucle A/B (poignées glissables), clic pour se positionner,
-/// glisser le corps pour exporter, et zoom (molette / pinch trackpad).
+/// glisser dans la moitié haute pour tracer la région A/B, dans la moitié basse pour exporter,
+/// et zoom (molette / pinch trackpad).
 final class WaveformView: NSView, NSDraggingSource {
     var maxv: [Float] = [] { didSet { zoom = 1; viewStart = 0; needsDisplay = true } }   // enveloppe max (signée)
     var minv: [Float] = [] { didSet { needsDisplay = true } }                            // enveloppe min (signée)
@@ -55,11 +56,14 @@ final class WaveformView: NSView, NSDraggingSource {
     private func xf(_ x: CGFloat) -> Double { viewStart + Double((x - contentLeft) / contentW) * span }
     private func clampStart(_ s: Double) -> Double { min(max(s, 0), max(0, 1 - span)) }
 
-    private enum Drag { case none, seek, handleA, handleB, region }
+    private enum Drag { case none, seek, select, selecting, handleA, handleB, region }
     private var drag: Drag = .none
     private let handleHit: CGFloat = 13         // zone de préhension des poignées A/B
     private let moveBandH: CGFloat = 16            // bande du haut (entre A et B) pour déplacer la boucle
     private let exportThreshold: CGFloat = 6       // au-delà, un glisser sur le corps = export
+    private let selectThreshold: CGFloat = 3       // au-delà, un glisser dans la moitié haute trace la région
+    /// Limite entre la moitié haute (tracer la région A/B) et la moitié basse (glisser vers un DAW).
+    private var selectBottom: CGFloat { rulerH + (bounds.height - rulerH) / 2 }
     private var dragStartX: CGFloat = 0
     private var dragStartA: Double = 0
     private var dragStartB: Double = 0
@@ -372,9 +376,10 @@ final class WaveformView: NSView, NSDraggingSource {
             drag = .region; dragStartX = p.x; dragStartA = loopA; dragStartB = loopB
             NSCursor.closedHand.set()
         }
-        // corps : on ne positionne pas tout de suite. Clic simple = se positionner,
-        // glisser au-delà du seuil = exporter le WAV (drag-and-drop).
-        else { drag = .seek; pressOrigin = p }
+        // corps : on ne positionne pas tout de suite. Clic simple = se positionner ;
+        // glisser dans la moitié haute (règle comprise) = tracer la région A/B,
+        // dans la moitié basse = exporter le WAV (drag-and-drop).
+        else { drag = p.y < selectBottom ? .select : .seek; pressOrigin = p }
     }
     override func mouseDragged(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
@@ -383,13 +388,16 @@ final class WaveformView: NSView, NSDraggingSource {
             if hypot(p.x - pressOrigin.x, p.y - pressOrigin.y) > exportThreshold {
                 drag = .none; beginExportDrag(with: e)
             }
+        case .select:
+            if abs(p.x - pressOrigin.x) > selectThreshold { drag = .selecting; updateSelection(p) }
+        case .selecting: updateSelection(p)
         case .handleA, .handleB: updateHandles(p)
         case .region: moveRegion(p)
         case .none: break
         }
     }
     override func mouseUp(with e: NSEvent) {
-        if drag == .seek { seek(convert(e.locationInWindow, from: nil)) }   // simple clic → se positionner
+        if drag == .seek || drag == .select { seek(convert(e.locationInWindow, from: nil)) }   // simple clic → se positionner
         drag = .none; window?.invalidateCursorRects(for: self)
     }
 
@@ -439,12 +447,42 @@ final class WaveformView: NSView, NSDraggingSource {
         onLoopChange?(loopA, loopB)
     }
 
+    /// Région tracée à la souris : du point de départ au curseur (dans un sens ou dans l'autre).
+    private func updateSelection(_ p: NSPoint) {
+        let a = snap(min(max(xf(pressOrigin.x), 0), 1)), b = snap(min(max(xf(p.x), 0), 1))
+        let lo = min(a, b), hi = max(a, b)
+        guard hi - lo > 0.001 else { return }
+        loopA = lo; loopB = hi
+        onLoopChange?(loopA, loopB)
+    }
+
     override func resetCursorRects() {
-        let xA = fx(loopA), xB = fx(loopB)
-        addCursorRect(CGRect(x: xA - handleHit, y: 0, width: handleHit * 2, height: bounds.height), cursor: .resizeLeftRight)
-        addCursorRect(CGRect(x: xB - handleHit, y: 0, width: handleHit * 2, height: bounds.height), cursor: .resizeLeftRight)
-        let innerX = xA + handleHit, innerW = (xB - handleHit) - (xA + handleHit)
-        if innerW > 2 { addCursorRect(CGRect(x: innerX, y: rulerH, width: innerW, height: moveBandH), cursor: .openHand) }
+        // Rectangles sans chevauchement (sinon le curseur affiché est imprévisible) :
+        // poignées A/B sur toute la hauteur ; ailleurs, moitié haute = sélection (barre de
+        // déplacement de la boucle exceptée), moitié basse = main (glisser vers un DAW / le Finder).
+        let xA = fx(loopA), xB = fx(loopB), W = bounds.width, H = bounds.height
+        let top = selectBottom
+        let handles = [(xA - handleHit, xA + handleHit), (xB - handleHit, xB + handleHit)].sorted { $0.0 < $1.0 }
+        for (lo, hi) in handles { addCursorRect(CGRect(x: lo, y: 0, width: hi - lo, height: H), cursor: .resizeLeftRight) }
+        var free: [(CGFloat, CGFloat)] = []
+        var x: CGFloat = 0
+        for (lo, hi) in handles { if lo > x { free.append((x, lo)) }; x = max(x, hi) }
+        if x < W { free.append((x, W)) }
+        let bandLo = xA + handleHit, bandHi = xB - handleHit
+        let hasBand = bandHi - bandLo > 2 && top > rulerH + moveBandH
+        for (lo, hi) in free where hi - lo > 0.5 {
+            addCursorRect(CGRect(x: lo, y: top, width: hi - lo, height: H - top), cursor: .openHand)
+            let bl = max(lo, bandLo), bh = min(hi, bandHi)
+            if hasBand && bh > bl {
+                addCursorRect(CGRect(x: bl, y: rulerH, width: bh - bl, height: moveBandH), cursor: .openHand)
+                addCursorRect(CGRect(x: lo, y: 0, width: hi - lo, height: rulerH), cursor: .iBeam)
+                addCursorRect(CGRect(x: lo, y: rulerH + moveBandH, width: hi - lo, height: top - rulerH - moveBandH), cursor: .iBeam)
+                if bl > lo { addCursorRect(CGRect(x: lo, y: rulerH, width: bl - lo, height: moveBandH), cursor: .iBeam) }
+                if bh < hi { addCursorRect(CGRect(x: bh, y: rulerH, width: hi - bh, height: moveBandH), cursor: .iBeam) }
+            } else {
+                addCursorRect(CGRect(x: lo, y: 0, width: hi - lo, height: top), cursor: .iBeam)
+            }
+        }
     }
 
     private func seek(_ p: NSPoint) {

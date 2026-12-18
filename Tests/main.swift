@@ -2,7 +2,7 @@ import AVFoundation
 import AudioToolbox
 
 // Tests du sampler MIDI, rendus hors-ligne (aucune carte son ni clavier nécessaires) :
-// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift Src/SampleHints.swift Src/LoudnessMatch.swift Src/ReleaseNotes.swift -framework AVFoundation -framework CoreMIDI
+// swiftc … Tests/main.swift Src/SamplerVoices.swift Src/MidiInput.swift Src/MidiFile.swift Src/MidiTempoDetector.swift Src/SampleHints.swift Src/LoudnessMatch.swift Src/ReleaseNotes.swift Src/ChunkTags.swift -framework AVFoundation -framework CoreMIDI
 
 var failures = 0
 func check(_ ok: Bool, _ msg: String) {
@@ -114,6 +114,22 @@ sampler.handle(.noteOff(72))
 _ = render(0.03)
 check(rms(render(0.1)) < 1e-4, "mode boucle : relâcher coupe le son")
 sampler.setLoopMode(false)
+
+// --- one shot : une touche lance la région jusqu'au bout, relâchée ou non
+sampler.setOneShot(true)
+sampler.handle(.noteOn(72, 127))
+_ = render(0.05)
+sampler.handle(.noteOff(72))
+_ = render(0.05)
+check(rms(render(0.2)) > 0.3, "one shot : continue après le relâchement de la touche")
+check(sampler.playheadFrame != nil, "one shot : la tête de lecture suit la note relâchée")
+a = render(0.4)
+check(rms(a[(a.count / 2)...]) < 1e-4, "one shot : s'arrête à la fin de la région (0,5 s à l'octave)")
+sampler.handle(.noteOn(60, 127))
+sampler.allNotesOff()
+_ = render(0.03)
+check(rms(render(0.1)) < 1e-4, "one shot : « tout couper » arrête la note")
+sampler.setOneShot(false)
 
 // --- pédale de sustain
 sampler.handle(.noteOn(60, 127))
@@ -438,6 +454,48 @@ let runs = ReleaseNotes.runs(notes.first?.text ?? "")
 check(runs.first == ReleaseNotes.Run(text: "No more crackling.", bold: true, code: false), "notes : gras sans astérisques")
 check(runs.contains(ReleaseNotes.Run(text: "setLoop", bold: false, code: true)), "notes : code sans accents graves")
 check(runs.map(\.text).joined().hasSuffix("see setLoop and the PR."), "notes : lien réduit à son texte")
+
+// --- Métadonnées des WAV (bext, LIST/INFO, iXML) et des AIFF, lues sans charger l'audio
+func le32(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 24 & 0xFF)] }
+func be32(_ v: Int) -> [UInt8] { Array(le32(v).reversed()) }
+func fixed(_ s: String, _ n: Int) -> [UInt8] { Array((Array(s.utf8) + [UInt8](repeating: 0, count: n)).prefix(n)) }
+func chunk(_ id: String, _ payload: [UInt8], be: Bool = false) -> [UInt8] {
+    var c: [UInt8] = Array(id.utf8)
+    c += be ? be32(payload.count) : le32(payload.count)
+    c += payload
+    if payload.count & 1 == 1 { c.append(0) }
+    return c
+}
+var bext: [UInt8] = fixed("Door slam, heavy wood", 256)
+bext += fixed("Ludo SFX", 32); bext += fixed("REF42", 32)
+bext += fixed("2026-12-18", 10); bext += fixed("22-15-00", 8)
+bext += [UInt8](repeating: 0, count: 264)
+var info: [UInt8] = Array("INFO".utf8)
+info += chunk("INAM", Array("Door Slam 01\0".utf8)); info += chunk("ICOP", Array("CC0\0".utf8))
+let ixml = Array("<BWFXML><USER><CATEGORY>DOORS</CATEGORY><LIBRARY>Home &amp; Garden</LIBRARY></USER></BWFXML>".utf8)
+var fmtBody: [UInt8] = [1, 0, 2, 0]
+fmtBody += le32(44_100); fmtBody += le32(44_100 * 4); fmtBody += [4, 0, 16, 0]
+var body: [UInt8] = chunk("fmt ", fmtBody)
+body += chunk("bext", bext); body += chunk("data", [UInt8](repeating: 0, count: 8))
+body += chunk("LIST", info); body += chunk("iXML", ixml)
+var wav: [UInt8] = Array("RIFF".utf8)
+wav += le32(body.count + 4); wav += Array("WAVE".utf8); wav += body
+let wavURL = FileManager.default.temporaryDirectory.appendingPathComponent("audiolook-tags.wav")
+try! Data(wav).write(to: wavURL)
+let wt = ChunkTags.read(wavURL)
+check(wt["description"] == "Door slam, heavy wood", "WAV : description BWF (\(wt["description"] ?? "–"))")
+check(wt["originator"] == "Ludo SFX" && wt["reference"] == "REF42", "WAV : auteur et référence BWF")
+check(wt["date"] == "2026-12-18 22:15:00", "WAV : date et heure BWF (\(wt["date"] ?? "–"))")
+check(wt["title"] == "Door Slam 01" && wt["copyright"] == "CC0", "WAV : titre et copyright LIST/INFO (après le chunk data)")
+check(wt["category"] == "DOORS" && wt["library"] == "Home & Garden", "WAV : catégorie et banque iXML")
+var aifBody: [UInt8] = chunk("NAME", Array("Rain loop".utf8), be: true)
+aifBody += chunk("AUTH", Array("Someone".utf8), be: true)
+var aif: [UInt8] = Array("FORM".utf8)
+aif += be32(aifBody.count + 4); aif += Array("AIFF".utf8); aif += aifBody
+let aifURL = FileManager.default.temporaryDirectory.appendingPathComponent("audiolook-tags.aif")
+try! Data(aif).write(to: aifURL)
+let at = ChunkTags.read(aifURL)
+check(at["title"] == "Rain loop" && at["originator"] == "Someone", "AIFF : titre et auteur (chunk impair aligné)")
 
 // --- CoreMIDI : création du client, du port et du port virtuel « AudioLook »
 let input = MidiInput()
