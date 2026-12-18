@@ -96,7 +96,8 @@ jobs:
             echo "Le tag $GITHUB_REF_NAME ne correspond pas à la version de build.sh ($VERSION)"; exit 1
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG déjà publiée : rien à faire."; exit 0; fi
-          NOTES=$(awk -v v="## $VERSION " 'index($0, v) == 1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md)
+          # notes = sections du CHANGELOG de cette version et des deux précédentes (n, n-1, n-2), avec leurs titres
+          NOTES=$(awk -v v="## $VERSION " 'index($0, v) == 1 {f=1} f && /^## / && ++n > 3 {exit} f' CHANGELOG.md)
           [ -n "$NOTES" ] || NOTES="AudioLook $VERSION"
           gh release create "$TAG" --target "$GITHUB_SHA" AudioLook.dmg AudioLook.dmg.sha256 --title "AudioLook $VERSION" --notes "$NOTES"
           # le DMG du dépôt (lien du README) suit la release
