@@ -204,7 +204,9 @@ final class LoopPlayer: PlaybackEngine {
             // lecture simple (boucle off ou région trop courte)
             let offset = min(max(Int(((gg - loopA) * Double(L)).rounded()), 0), N - 1)
             let gen = generation
-            if let head = makeSub(processed, from: aF + offset, to: bF, fadeIn: true, fadeOut: true) {
+            // départ depuis A : pas de fondu d'entrée, l'attaque reste intacte (comme en boucle) ;
+            // reprise en cours de route : fondu court contre le clic
+            if let head = makeSub(processed, from: aF + offset, to: bF, fadeIn: offset > 0, fadeOut: true) {
                 let type: AVAudioPlayerNodeCompletionCallbackType = loopEnabled ? .dataConsumed : .dataPlayedBack
                 node.scheduleBuffer(head, at: nil, options: loopEnabled ? .loops : [], completionCallbackType: type) { [weak self] _ in
                     if !self!.loopEnabled { DispatchQueue.main.async { self?.headFinished(gen) } }
