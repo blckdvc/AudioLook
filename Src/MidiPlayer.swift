@@ -92,7 +92,7 @@ final class MidiPlayer: PlaybackEngine {
     // MARK: Chargement
 
     @discardableResult
-    func load(url: URL) -> Bool {
+    func load(url: URL, autoplay: Bool = true) -> Bool {
         stop()
         guard let f = MidiFile.load(url: url) else { onStateChange?(); return false }
         baseData = f.data; rawNotes = f.notes; totalBeats = f.beats
@@ -102,7 +102,7 @@ final class MidiPlayer: PlaybackEngine {
         loopA = 0; loopB = 1; pausedGlobal = 0
         rebuild(keepPosition: false)
         guard player != nil, duration > 0 else { return false }
-        play(fromGlobal: 0)
+        if autoplay { play(fromGlobal: 0) }
         return true
     }
 

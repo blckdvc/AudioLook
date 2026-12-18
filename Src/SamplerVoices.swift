@@ -7,9 +7,10 @@ import os
 /// changent ensemble, comme sur un MPC.
 ///
 /// - La zone jouée est la région A/B, avec les traitements courants (pitch / tempo).
-/// - Deux modes : « une fois » (la région est jouée jusqu'au bout au plus) ou « boucle A/B »
-///   (la région tourne tant que la touche est tenue). Dans les deux cas, relâcher la touche
-///   coupe le son (fondu court, sans clic) — sauf pédale de sustain enfoncée.
+/// - Trois modes : « une fois » (la région est jouée jusqu'au bout au plus), « one shot » (une touche
+///   lance la région et elle va jusqu'au bout, touche relâchée ou non) ou « boucle A/B » (la région
+///   tourne tant que la touche est tenue). Hors one shot, relâcher la touche coupe le son (fondu court,
+///   sans clic) — sauf pédale de sustain enfoncée.
 /// - Vélocité → volume, pitch bend ±2 demi-tons, 16 voix.
 ///
 /// Les notes arrivent sur le thread MIDI, le rendu se fait sur le thread audio :
@@ -49,6 +50,9 @@ final class SamplerVoices: @unchecked Sendable {
 
     func setRoot(_ note: Int) { core.withState { $0.root = max(0, min(127, note)) } }
     func setLoopMode(_ loop: Bool) { core.withState { $0.loopMode = loop } }
+    /// One shot : relâcher la touche ne coupe plus le son, la région est jouée jusqu'au bout
+    /// (sans effet en mode boucle). Une note rejouée repart du début ; `allNotesOff()` coupe tout.
+    func setOneShot(_ on: Bool) { core.withState { $0.latchMode = on } }
 
     /// Traite un évènement MIDI (thread-safe). Rend `true` si une note a été déclenchée.
     @discardableResult
@@ -164,6 +168,7 @@ private struct SamplerVoice {
     var releasing = false
     var sustained = false        // touche relâchée pendant que la pédale est enfoncée
     var loop = false             // mode figé au déclenchement de la note
+    var latched = false          // one shot : ignore le relâchement de la touche
     var age: UInt64 = 0
 }
 
@@ -173,6 +178,7 @@ private struct SamplerState {
     var loopZone: SamplerZone?
     var root = 60                // C3 (convention Logic)
     var loopMode = false
+    var latchMode = false         // mode « one shot » (jouer jusqu'au bout)
     var bend: Double = 0         // demi-tons
     var sustain = false
     var voices = [SamplerVoice](repeating: SamplerVoice(), count: SamplerVoices.polyphony)
@@ -196,12 +202,12 @@ private struct SamplerState {
                                  ratio: pow(2, Double(Int(note) - root) / 12),
                                  gain: Float(pow(Double(vel) / 127, 1.5)),
                                  env: 0, releasing: false, sustained: false,
-                                 loop: loopMode, age: clock)
+                                 loop: loopMode, latched: latchMode && !loopMode, age: clock)
         return true
     }
 
     mutating func noteOff(_ note: UInt8) {
-        for i in voices.indices where voices[i].active && voices[i].note == note && !voices[i].releasing {
+        for i in voices.indices where voices[i].active && voices[i].note == note && !voices[i].releasing && !voices[i].latched {
             if sustain { voices[i].sustained = true } else { voices[i].releasing = true }
         }
     }

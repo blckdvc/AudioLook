@@ -57,11 +57,12 @@ final class LoopPlayer: PlaybackEngine {
 
     // MARK: Chargement
 
-    func load(source src: AudioSource) {
-        finishLoad(src)
+    /// `autoplay` : démarre la lecture tout de suite (sinon le fichier attend, prêt, au début).
+    func load(source src: AudioSource, autoplay: Bool = true) {
+        finishLoad(src, autoplay: autoplay)
     }
 
-    private func finishLoad(_ src: AudioSource) {
+    private func finishLoad(_ src: AudioSource, autoplay: Bool) {
         generation += 1
         node.stop()
         self.source = src
@@ -82,7 +83,8 @@ final class LoopPlayer: PlaybackEngine {
         // sécurité : jamais muet — sauf en démonstration, où les captures se font en silence
         engine.mainMixerNode.outputVolume = DemoData.isEnabled ? 0 : 1
         engine.prepare()
-        play()
+        // sans lecture automatique, le moteur tourne quand même : le clavier MIDI répond sans délai
+        if autoplay { play() } else { isPlaying = false; try? engine.start() }
     }
 
     // MARK: Réglages

@@ -28,12 +28,14 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
   tempo is a placeholder, get their **real tempo detected** automatically (shown as *detected*).
 - **Waveform** with playhead and a time ruler; click to seek. **Zoom** with the mouse wheel or a trackpad pinch;
   **pan** with a two-finger horizontal scroll (trackpad) or **Shift + wheel** (mouse).
-- **A/B loop** with crossfade (click-free): two handles, or the **bar at the top between
-  A and B** to slide the whole region (freely, or snapped to the grid).
+- **A/B loop** with crossfade (click-free): **drag across the upper half of the waveform** to draw
+  the region, pull its two handles, or the **bar at the top between A and B** to slide the whole
+  region (freely, or snapped to the grid).
 - **Tempo (BPM)**: automatic detection + match to a target BPM (pitch unchanged).
   The source BPM ("original" in the Tempo tile) is editable, or enter the loop's length in beats.
   A tempo written in the file name (`Guitar 112 BPM Dm.wav`, `loop_120bpm.wav`) is used as is,
-  instead of the detection.
+  instead of the detection. For sound effects, untick **Detect Tempo** in the menu bar icon's menu:
+  files play at their own speed and no tempo is shown.
 - **Lock the tempo** (padlock in the Tempo tile): every file you browse plays at your song's
   tempo, instead of going back to its own.
 - **Key from the file name** (`Dm`, `F#min`, `Bb`, `A minor`) shown in the info line, with the key
@@ -51,13 +53,19 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - Window **opacity** (100 % to 50 %) from the menu bar icon's menu.
 - **Follow the Finder selection**: selecting an audio file opens and plays it automatically;
   a non-audio selection stops playback. Playback also stops when the window is closed.
-- **Export**: **drag the waveform** straight into any DAW (or the Finder) — drop it exactly
+  Untick **Play on Open** in the menu bar icon's menu to load files without playing them (Space plays).
+- **File info** (press **I**, or **File Info** in the menu bar icon's menu): a small window with the
+  format, sample rate, bit depth, channels, bit rate, size, and the file's metadata: title,
+  description, author, category, library, date, copyright… It reads Broadcast Wave (bext), iXML
+  and RIFF INFO from WAV files, AIFF text chunks, and the tags of MP3, M4A, FLAC and other files.
+- **Export**: **drag the lower half of the waveform** straight into any DAW (or the Finder) — drop it exactly
   where you want it in the arrangement. The exported WAV (24-bit) includes the applied pitch and
   tempo, and, if the A/B loop isn't the whole file, contains only the segment between the markers.
 - Settings **kept from one file to the next** (volume / pitch / Original / Same volume). The tempo
   resets to each sample's own BPM, unless it is locked.
 - **Keyboard** (in the AudioLook window): ← → previous / next file in the folder, ↑ ↓ transpose by
-  a semitone, Return replays from A, Space plays / pauses, L toggles the loop, Esc closes.
+  a semitone, Return replays from A, Space plays / pauses, L toggles the loop, I shows the file
+  info, Esc closes.
 - **Open at Login** from the menu bar icon's menu.
 
 ### In pictures
@@ -117,8 +125,10 @@ together, like on an MPC.
 
 - **Root note**: type it in the root field (next to **MIDI keyboard**), as a note name (`C3`, `f#2`, `Bb1`) or a MIDI
   number (`60`), then press Return. Or click in the field and play a key: that key becomes the root.
-- **Play once**: the region plays to its end at most. **Loop A/B while held**: the region loops
-  for as long as the key is held. In both modes, **releasing the key stops the sound**.
+- **Play once**: the region plays while the key is held, to its end at most; releasing the key
+  stops the sound. **One shot (to the end)**: one key press plays the whole region, even once the
+  key is released (playing the same key again restarts it). **Loop A/B while held**: the region
+  loops for as long as the key is held; releasing the key stops the sound.
 - Up to 16 notes at once, **velocity** sets the level, **pitch bend** ±2 semitones, and the
   **sustain pedal** holds released notes.
 - **Choose the MIDI input** from the menu bar icon: **MIDI Input** lists the connected keyboards
@@ -134,9 +144,11 @@ together, like on an MPC.
 
 ## Export to a DAW
 
-- **Drag the waveform**: just drag the waveform itself into your DAW's arrangement and drop it
-  where you want (the playhead position, for instance) — works with any DAW. A single **click**
-  on the waveform still moves the playhead; the A/B handles and the top bar keep their own drags.
+- **Drag the waveform**: drag the **lower half** of the waveform into your DAW's arrangement and
+  drop it where you want (the playhead position, for instance) — works with any DAW. The cursor
+  shows a hand there. Dragging across the upper half draws the A/B region instead. A single
+  **click** anywhere on the waveform still moves the playhead; the A/B handles and the top bar
+  keep their own drags.
 - **Processing included**: the exported WAV reflects the current pitch and tempo (unless
   **Original** is on, which exports the unprocessed file).
 - **A/B region**: when the A/B loop is *not* the whole file, only the segment between the A and B

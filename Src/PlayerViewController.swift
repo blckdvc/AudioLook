@@ -26,6 +26,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private var targetBPM: Double = 120
     private var sourceDuration: Double = 0
     private var bpmFromName = false              // tempo lu dans le nom du fichier (« 112 BPM »)
+    /// Tempo connu (détecté, lu dans le nom ou tapé). Faux quand la détection est coupée :
+    /// le fichier est joué à sa vitesse et le tempo n'est pas affiché.
+    private var tempoKnown = true
     private var fileKey: SampleHints.Key?        // tonalité lue dans le nom du fichier (« Dm »)
     /// Tempo verrouillé : le tempo cible reste le même d'un fichier à l'autre (le tempo du morceau).
     private let tempoLockButton = RoundButton()
@@ -62,7 +65,11 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private let midiStatus = NSTextField(labelWithString: "")
     private let midiIn = MidiInput()
     private var midiNoteClear: DispatchWorkItem?
-    private let midiEnabledKey = "midiInEnabled", midiRootKey = "midiRootNote", midiLoopKey = "midiLoopMode"
+    private let midiEnabledKey = "midiInEnabled", midiRootKey = "midiRootNote", midiLoopKey = "midiLoopMode", midiModeKey = "midiPlayMode"
+    /// Modes du clavier MIDI, dans l'ordre du menu : une fois (tant que tenu), one shot (jusqu'au bout), boucle A/B.
+    private enum MidiMode: Int { case once = 0, oneShot = 1, loop = 2 }
+    private var midiMode: MidiMode { MidiMode(rawValue: midiModePopup.indexOfSelectedItem) ?? .once }
+    private let infoPanel = FileInfoPanel()
 
     private let player = LoopPlayer()
     private let midi = MidiPlayer()
@@ -92,8 +99,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         waveform.onLoopChange = { [weak self] a, b in self?.active.setLoopRegion(a: a, b: b); self?.refresh() }
         waveform.provideURL = { [weak self] in self?.exportURL() }   // glisser la forme d'onde = exporter
         waveform.onSpace = { [weak self] in self?.togglePlay() }      // barre d'espace → lecture / pause
-        waveform.toolTip = Lang.t("Drag the waveform to a DAW / Finder · click to seek · drag A/B to set the loop · scroll to zoom (⇧ to pan)",
-                                  "Glissez l'onde vers un DAW / le Finder · clic : se positionner · A/B : bornes de la boucle · molette : zoom (⇧ : défiler)")
+        waveform.toolTip = Lang.t("Drag across the upper half to set the A/B loop · drag the lower half to a DAW / Finder · click to seek · scroll to zoom (⇧ to pan) · I: file info",
+                                  "Glissez dans la moitié haute pour tracer la boucle A/B · glissez la moitié basse vers un DAW / le Finder · clic : se positionner · molette : zoom (⇧ : défiler) · I : infos du fichier")
         let waveCard = SurfaceView(fill: UIStyle.waveFill)
         waveform.translatesAutoresizingMaskIntoConstraints = false
         waveCard.addSubview(waveform)
@@ -247,11 +254,16 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             rootField.centerYAnchor.constraint(equalTo: rootChip.centerYAnchor),
             rootChip.heightAnchor.constraint(equalToConstant: 22),
         ])
-        midiModePopup.addItems(withTitles: [Lang.t("Play once", "Jouer une fois"), Lang.t("Loop A/B while held", "Boucler A/B tant que tenu")])
-        midiModePopup.selectItem(at: d.bool(forKey: midiLoopKey) ? 1 : 0)
+        midiModePopup.addItems(withTitles: [Lang.t("Play once", "Jouer une fois"),
+                                            Lang.t("One shot (to the end)", "One shot (jusqu'au bout)"),
+                                            Lang.t("Loop A/B while held", "Boucler A/B tant que tenu")])
+        // (avant 1.7.0, seul le choix « boucle » était enregistré)
+        let savedMode = d.object(forKey: midiModeKey) as? Int ?? (d.bool(forKey: midiLoopKey) ? MidiMode.loop.rawValue : MidiMode.once.rawValue)
+        midiModePopup.selectItem(at: DemoData.isEnabled ? 0 : max(0, min(2, savedMode)))
         midiModePopup.controlSize = .small; midiModePopup.font = .systemFont(ofSize: 11)
         midiModePopup.target = self; midiModePopup.action = #selector(midiSettingsChanged)
-        midiModePopup.toolTip = Lang.t("Releasing the key stops the sound in both modes", "Relâcher la touche coupe le son dans les deux modes")
+        midiModePopup.toolTip = Lang.t("Play once: the region plays while the key is held, to its end at most. One shot: one key press plays the whole region, even once released. Loop: the region loops while the key is held.",
+                                       "Jouer une fois : la région joue tant que la touche est tenue, jusqu'à sa fin au plus. One shot : une touche joue toute la région, même relâchée. Boucler : la région tourne tant que la touche est tenue.")
         midiModePopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         midiStatus.font = .systemFont(ofSize: 11.5); midiStatus.textColor = .secondaryLabelColor
         midiStatus.lineBreakMode = .byTruncatingTail
@@ -424,6 +436,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let wanted = url.resolvingSymlinksInPath().path
         index = siblings.firstIndex { $0.resolvingSymlinksInPath().path == wanted } ?? 0
         load(siblings[index])
+        if Prefs.infoPanelVisible && !infoPanel.isVisible { restoreInfoPanel() }
     }
 
     private func load(_ url: URL) {
@@ -436,6 +449,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         isMidi = (ext == "mid" || ext == "midi")
         titleLabel.stringValue = Lang.t("Loading…", "Chargement…"); infoLabel.stringValue = ""
         if isMidi { loadMidi(url) } else { loadAudio(url) }
+        infoPanel.fileChanged(url)
         applyDemoSettings()
     }
 
@@ -449,13 +463,18 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             // tempo écrit dans le nom (« 112 BPM ») : plus sûr que la détection, et plus rapide
             let name = url.deletingPathExtension().lastPathComponent
             let named = SampleHints.bpm(fromName: name)
-            let bpm = named ?? BPMDetector.detect(src)
+            // détection coupée (bruitages, ambiances) : pas d'estimation, le fichier joue à sa vitesse
+            let detected: Double? = named ?? (Prefs.detectTempo ? BPMDetector.detect(src) : nil)
             let gain = LoudnessMatch.gain(frames: src.frames, sampleRate: src.sampleRate)
             DispatchQueue.main.async {
                 guard let self, self.currentURL == url else { return }
                 self.sourceDuration = Double(src.frameCount) / src.sampleRate
+                self.tempoKnown = detected != nil
+                // tempo inconnu : source = cible (vitesse d'origine), au tempo verrouillé s'il y en a un
+                let bpm = detected ?? (self.tempoLocked ? self.lockedBPM : 120)
                 self.sourceBPM = bpm
                 self.bpmFromName = named != nil
+                self.updateTempoControls()
                 self.fileKey = SampleHints.key(fromName: name)
                 self.matchGain = gain
                 // chaque sample repart à son tempo natif, sauf si le tempo du morceau est verrouillé
@@ -466,7 +485,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
                 self.player.bypass = (self.bypassButton.state == .on)
                 self.player.setRate(Float(self.rateFromBPM()))
                 self.player.setTranspose(Float(self.pitchSlider.doubleValue.rounded()))
-                self.player.load(source: src)
+                self.player.load(source: src, autoplay: Prefs.autoplay)
                 self.player.volume = Float(self.volSlider.doubleValue)
                 self.player.onReprocessed = { [weak self] in self?.refresh() }
                 self.player.onStateChange = { [weak self] in self?.refresh() }
@@ -488,7 +507,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         midi.bypass = (bypassButton.state == .on)
         midi.setTranspose(Float(pitchSlider.doubleValue.rounded()))
         midi.onStateChange = { [weak self] in self?.refresh() }
-        guard midi.load(url: url) else {
+        tempoKnown = true; updateTempoControls()
+        guard midi.load(url: url, autoplay: Prefs.autoplay) else {
             titleLabel.stringValue = Lang.t("Can't play this file", "Lecture impossible"); return
         }
         sourceBPM = midi.sourceBPM.rounded()
@@ -541,6 +561,21 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         midiNoteClear?.cancel()          // le nom de la note reste affiché pour la capture
     }
 
+    // MARK: Réglages du menu (barre des menus)
+
+    /// Fenêtre « Infos » : métadonnées du fichier en cours (touche I).
+    var isInfoPanelVisible: Bool { infoPanel.isVisible }
+    func toggleInfoPanel() {
+        if infoPanel.isVisible { infoPanel.close() } else { infoPanel.show(url: currentURL, beside: view.window) }
+    }
+    /// Rouvre la fenêtre « Infos » si elle était ouverte à la fermeture de l'app.
+    func restoreInfoPanel() { if Prefs.infoPanelVisible { infoPanel.show(url: currentURL, beside: view.window) } }
+    /// Détection du tempo activée ou coupée : le fichier en cours est rechargé avec le nouveau réglage.
+    func tempoDetectionChanged() {
+        guard let url = currentURL, !isMidi else { return }
+        load(url)
+    }
+
     private func navigate(_ d: Int) { guard !siblings.isEmpty else { return }; index = (index + d + siblings.count) % siblings.count; load(siblings[index]) }
     func suspend() { active.pause(); player.sampler.setArmed(false); refresh() }
 
@@ -560,15 +595,29 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         focusWave()
     }
     @objc private func srcBPMEdited() {
-        if let n = intIn(srcBPMField.stringValue), n > 20 { sourceBPM = Double(min(max(n, 30), 300)); applyTempo() } else { updateValues() }
+        if let n = intIn(srcBPMField.stringValue), n > 20 { sourceBPM = Double(min(max(n, 30), 300)); tempoBecameKnown(); applyTempo() } else { updateValues() }
         focusWave()
     }
     @objc private func beatsEdited() {
         if let n = intIn(beatsField.stringValue), n > 0, sourceDuration > 0 {
             sourceBPM = (Double(n) * 60.0 / sourceDuration).rounded()
+            tempoBecameKnown()
             applyTempo()
         } else { updateValues() }
         focusWave()
+    }
+    /// Tempo tapé à la main alors que la détection est coupée : le tempo cible redevient réglable.
+    private func tempoBecameKnown() {
+        guard !tempoKnown else { return }
+        tempoKnown = true
+        updateTempoControls(); updateInfo()
+    }
+    /// Tempo cible réglable si le fichier est traité (pas « Original ») et son tempo connu ;
+    /// le tempo d'origine et le nombre de temps restent modifiables pour le renseigner.
+    private func updateTempoControls() {
+        let on = bypassButton.state == .off
+        srcBPMField.isEnabled = on; beatsField.isEnabled = on
+        tgtField.isEnabled = on && tempoKnown; tgtSlider.isEnabled = on && tempoKnown
     }
     private func resetTempo() { targetBPM = sourceBPM; tgtSlider.doubleValue = targetBPM; applyTempo() }
     @objc private func toggleTempoLock() {
@@ -613,8 +662,8 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     @objc private func toggleBypass() {
         let on = bypassButton.state == .on
         active.bypass = on
-        for v in [srcBPMField, tgtField, beatsField] { v.isEnabled = !on }
-        tgtSlider.isEnabled = !on; pitchSlider.isEnabled = !on; pitchValue.isEnabled = !on
+        updateTempoControls()
+        pitchSlider.isEnabled = !on; pitchValue.isEnabled = !on
         active.reprocess(); updateValues(); updateInfo(); styleTransport()
     }
 
@@ -683,7 +732,10 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
 
     // Arrête la lecture quand on ferme la fenêtre (bouton rouge ou Échap).
-    func windowWillClose(_ notification: Notification) { active.pause(); player.sampler.setArmed(false); refresh() }
+    func windowWillClose(_ notification: Notification) {
+        active.pause(); player.sampler.setArmed(false); refresh()
+        infoPanel.hideWithMainWindow()
+    }
 
     override func keyDown(with e: NSEvent) {
         switch e.keyCode {
@@ -695,7 +747,9 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         case 36, 76: replay()                         // Retour / Entrée : rejouer depuis A
         case 53: view.window?.close()
         default:
-            if e.charactersIgnoringModifiers?.lowercased() == "l" { loopButton.state = loopButton.state == .on ? .off : .on; toggleLoop() }
+            let c = e.charactersIgnoringModifiers?.lowercased()
+            if c == "l" { loopButton.state = loopButton.state == .on ? .off : .on; toggleLoop() }
+            else if c == "i" { toggleInfoPanel() }
             else { super.keyDown(with: e) }
         }
     }
@@ -707,7 +761,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
 
     private func setupMidiInput() {
         player.sampler.setRoot(rootNote)
-        player.sampler.setLoopMode(midiModePopup.indexOfSelectedItem == 1)
+        applyMidiMode()
         // Les notes partent directement vers le sampler depuis le thread MIDI (latence minimale) ;
         // l'interface est mise à jour ensuite sur le thread principal.
         let sampler = player.sampler
@@ -729,10 +783,14 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     }
 
     @objc private func midiSettingsChanged() {
-        let loop = midiModePopup.indexOfSelectedItem == 1
-        UserDefaults.standard.set(loop, forKey: midiLoopKey)
-        player.sampler.setLoopMode(loop)
+        if !DemoData.isEnabled { UserDefaults.standard.set(midiMode.rawValue, forKey: midiModeKey) }
+        player.sampler.allNotesOff()               // une note « one shot » en cours ne survit pas au changement de mode
+        applyMidiMode()
         focusWave()
+    }
+    private func applyMidiMode() {
+        player.sampler.setLoopMode(midiMode == .loop)
+        player.sampler.setOneShot(midiMode == .oneShot)
     }
 
     /// Note de base tapée au clavier : nom de note (« C3 », « f#2 », « Bb1 ») ou numéro MIDI (« 60 »).
@@ -843,11 +901,12 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private func updateValues() {
         let st = Int(pitchSlider.doubleValue.rounded()); pitchValue.stringValue = st > 0 ? "+\(st)" : "\(st)"
         pitchUnit.stringValue = abs(st) == 1 ? Lang.t("semitone", "demi-ton") : (st == 0 ? Lang.t("semitones", "demi-ton") : Lang.t("semitones", "demi-tons"))
-        srcBPMField.stringValue = "\(Int(sourceBPM))"
-        tgtField.stringValue = "\(Int(targetBPM))"
+        srcBPMField.stringValue = tempoKnown ? "\(Int(sourceBPM))" : "–"
+        tgtField.stringValue = tempoKnown ? "\(Int(targetBPM))" : "–"
         if tgtField.currentEditor() == nil { tgtField.fitWidth(minimum: 40) }
         if pitchValue.currentEditor() == nil { pitchValue.fitWidth(minimum: 30) }
         if isMidi { beatsField.stringValue = "\(Int((midi.beat(atFraction: 1) - midi.beat(atFraction: 0)).rounded()))" }
+        else if !tempoKnown { beatsField.stringValue = "–" }
         else if sourceDuration > 0 { beatsField.stringValue = "\(Int((sourceBPM * sourceDuration / 60).rounded()))" }
     }
     /// Temps en grand, durée de la région en petit (« 0:00.6 / 0:01.1 »).
@@ -875,7 +934,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let ch = (src?.channels ?? 2) == 1 ? "Mono" : Lang.t("Stereo", "Stéréo")
         let bpm = sourceBPM == sourceBPM.rounded() ? "\(Int(sourceBPM))" : String(format: "%.1f", sourceBPM)
         var parts = [url.pathExtension.uppercased(), rate, ch, fmt(Double(src?.frameCount ?? 0) / (src?.sampleRate ?? 44100)),
-                     bpmFromName ? "\(bpm) BPM" : "≈\(bpm) BPM"]
+                     !tempoKnown ? "" : bpmFromName ? "\(bpm) BPM" : "≈\(bpm) BPM"]
         if let k = fileKey {
             let st = bypassButton.state == .on ? 0 : Int(pitchSlider.doubleValue.rounded())
             parts.append(st == 0 ? k.name : "\(k.name) → \(k.transposed(st).name)")
