@@ -2,6 +2,25 @@
 
 All notable changes to **AudioLook**.
 
+## 1.7.0 — 2026-12-18
+Suggestions from [@dbncreation](https://github.com/dbncreation) ([#7](https://github.com/blckdvc/AudioLook/issues/7)), thanks!
+- **Draw the A/B loop with the mouse.** Drag across the upper half of the waveform to set A and B
+  in one gesture (snapped to the grid when Snap is on). The lower half still drags the file or
+  the region out to a DAW or the Finder; the cursor shows which half does what.
+- **Play on Open can be switched off.** Untick it in the menu bar icon's menu: files selected in
+  the Finder load without playing, and Space starts them.
+- **Detect Tempo can be switched off.** Handy for sound effects: files play at their own speed,
+  the info line and the Tempo tile show no tempo, and loading skips the analysis. Type a source
+  tempo or a number of beats to get the tempo controls back for one file; a tempo in the file
+  name is still used.
+- **File info window.** Press **I** (or **File Info** in the menu bar icon's menu) for format,
+  sample rate, bit depth, channels, bit rate, size and date, plus the file's metadata: title,
+  description, author, category, library, copyright… read from Broadcast Wave (bext), iXML and
+  RIFF INFO chunks, AIFF text chunks and MP3 / M4A / FLAC tags. It follows the file you browse
+  and stays open from one launch to the next.
+- **One shot from the MIDI keyboard.** A new mode, **One shot (to the end)**, plays the whole A/B
+  region from a single key press, even once the key is released.
+
 ## 1.6.2 — 2026-12-05
 - **Readable release notes in the update window.** The notes of a new version showed as raw
   Markdown, with asterisks and lines broken in the middle of sentences. They are now laid out
