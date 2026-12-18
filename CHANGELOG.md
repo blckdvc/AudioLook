@@ -2,6 +2,10 @@
 
 All notable changes to **AudioLook**.
 
+## 1.7.2 — 2026-12-19
+- **New menu bar icon.** The generic round waveform symbol is replaced by the waveform of the
+  app's icon, with its tall centre line and no frame: easier to spot in a light or dark menu bar.
+
 ## 1.7.1 — 2026-12-18
 - **The attack is no longer softened when the loop is off.** Starting playback from A (Space or
   the Play button) used a short fade-in that ate the first milliseconds of the transient; it now
