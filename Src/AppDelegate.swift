@@ -46,9 +46,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Barre de menus
 
+    /// Icône de la barre des menus : l'onde du logo (barres arrondies) et son grand trait central,
+    /// sans cadre. Image « template » : macOS la teinte en noir ou en blanc selon la barre.
+    /// Dessinée sur une grille de 36 unités (18 pt), donc nette à toutes les échelles.
+    static func menuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let u: CGFloat = 0.5                          // 1 unité de la grille = 0,5 pt
+            let heights: [CGFloat] = [0.30, 0.62, 0.45, 0.85, 0.85, 0.45, 0.62, 0.30]
+            let barW: CGFloat = 2.6, gap: CGFloat = 1.5, midGap: CGFloat = 5.4, maxH: CGFloat = 28
+            let total = CGFloat(heights.count) * barW + CGFloat(heights.count - 1) * gap + (midGap - gap)
+            var x = 18 - total / 2
+            NSColor.black.setFill()
+            for (i, h) in heights.enumerated() {
+                let hh = h * maxH
+                let r = NSRect(x: x * u, y: (18 - hh / 2) * u, width: barW * u, height: hh * u)
+                NSBezierPath(roundedRect: r, xRadius: barW * u / 2, yRadius: barW * u / 2).fill()
+                x += barW + (i == heights.count / 2 - 1 ? midGap : gap)
+            }
+            // Trait central pleine hauteur (la tête de lecture de l'icône de l'app)
+            let line = NSRect(x: 17 * u, y: 1 * u, width: 2 * u, height: 34 * u)
+            NSBezierPath(roundedRect: line, xRadius: u, yRadius: u).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "AudioLook"
+        return image
+    }
+
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: "AudioLook")
+        item.button?.image = Self.menuBarIcon()
         let menu = NSMenu()
         menu.addItem(withTitle: Lang.t("Open Finder selection", "Ouvrir la sélection du Finder"), action: #selector(openFinderSelection), keyEquivalent: "")
         let follow = NSMenuItem(title: Lang.t("Follow Finder selection", "Suivre la sélection du Finder"), action: #selector(toggleFollow), keyEquivalent: "")
