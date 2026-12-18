@@ -2,6 +2,17 @@
 
 All notable changes to **AudioLook**.
 
+## 1.7.0 (2) — 2026-12-18
+- **Play on Open moves to the Play button.** A small badge on the Play button switches it on and
+  off (also in the Play button's right-click menu).
+- **Tempo on/off in the Tempo tile.** A switch in the tile turns the tempo off: the tile greys
+  out, nothing is detected and files play at their own speed. Turn it back on and the current
+  file's tempo is detected again, without reloading it.
+- **File info is now a drawer** attached to the window. The **ⓘ** button next to **Original**
+  (or the **I** key) slides it out of the right side (the left side when the window is against
+  the right edge of the screen); it follows the window when you move or resize it.
+- These options left the menu bar icon's menu.
+
 ## 1.7.0 — 2026-12-18
 Suggestions from [@dbncreation](https://github.com/dbncreation) ([#7](https://github.com/blckdvc/AudioLook/issues/7)), thanks!
 - **Draw the A/B loop with the mouse.** Drag across the upper half of the waveform to set A and B

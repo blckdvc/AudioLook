@@ -90,13 +90,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(grep -m1 'CFBundleShortVersionString' build.sh | sed -E 's/.*<string>([^<]+)<\/string>.*/\1/')
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$VERSION" ]; then
+          # « 1.7.0 (2) » → tag « 1.7.0-2 » (un tag n'a ni espace ni parenthèse)
+          TAG=$(echo "$VERSION" | sed -E 's/ \(([0-9]+)\)$/-\1/')
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
             echo "Le tag $GITHUB_REF_NAME ne correspond pas à la version de build.sh ($VERSION)"; exit 1
           fi
-          if gh release view "$VERSION" >/dev/null 2>&1; then echo "Release $VERSION déjà publiée : rien à faire."; exit 0; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG déjà publiée : rien à faire."; exit 0; fi
           NOTES=$(awk -v v="## $VERSION " 'index($0, v) == 1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md)
           [ -n "$NOTES" ] || NOTES="AudioLook $VERSION"
-          gh release create "$VERSION" --target "$GITHUB_SHA" AudioLook.dmg AudioLook.dmg.sha256 --title "AudioLook $VERSION" --notes "$NOTES"
+          gh release create "$TAG" --target "$GITHUB_SHA" AudioLook.dmg AudioLook.dmg.sha256 --title "AudioLook $VERSION" --notes "$NOTES"
           # le DMG du dépôt (lien du README) suit la release
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

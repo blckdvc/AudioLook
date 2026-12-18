@@ -14,9 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var followItem: NSMenuItem?
     private var autoUpdateItem: NSMenuItem?
     private var loginItem: NSMenuItem?
-    private var autoplayItem: NSMenuItem?
-    private var detectTempoItem: NSMenuItem?
-    private var infoItem: NSMenuItem?
     private var opacityItems: [NSMenuItem] = []
     private let opacityKey = "windowOpacity"
     /// Opacité de la fenêtre (réglée depuis le menu de la barre des menus).
@@ -57,19 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let follow = NSMenuItem(title: Lang.t("Follow Finder selection", "Suivre la sélection du Finder"), action: #selector(toggleFollow), keyEquivalent: "")
         follow.state = followSelection ? .on : .off
         menu.addItem(follow); followItem = follow
-        // Lecture automatique et détection du tempo (désactivables, par ex. pour des bruitages)
-        let autoplay = NSMenuItem(title: Lang.t("Play on Open", "Lecture automatique"), action: #selector(toggleAutoplay), keyEquivalent: "")
-        autoplay.state = Prefs.autoplay ? .on : .off
-        autoplay.toolTip = Lang.t("Start playing as soon as a file is opened or selected in the Finder", "Lancer la lecture dès qu'un fichier est ouvert ou sélectionné dans le Finder")
-        menu.addItem(autoplay); autoplayItem = autoplay
-        let tempo = NSMenuItem(title: Lang.t("Detect Tempo", "Détecter le tempo"), action: #selector(toggleDetectTempo), keyEquivalent: "")
-        tempo.state = Prefs.detectTempo ? .on : .off
-        tempo.toolTip = Lang.t("Off: audio files play at their own speed and no tempo is shown, unless the file name gives one (“112 BPM”)",
-                               "Désactivé : les fichiers audio jouent à leur vitesse, sans tempo affiché, sauf si le nom du fichier en donne un (« 112 BPM »)")
-        menu.addItem(tempo); detectTempoItem = tempo
-        let info = NSMenuItem(title: Lang.t("File Info (I)", "Infos du fichier (I)"), action: #selector(toggleInfo), keyEquivalent: "")
-        menu.addItem(info); infoItem = info
-        menu.addItem(.separator())
         // Transparence de la fenêtre (ancien curseur du pied de fenêtre)
         let opacity = NSMenuItem(title: Lang.t("Window Opacity", "Opacité de la fenêtre"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
@@ -145,20 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if c == 0 { menu.addItem(.separator()) }
             }
         }
-    }
-
-    @objc private func toggleAutoplay() {
-        Prefs.autoplay.toggle()
-        autoplayItem?.state = Prefs.autoplay ? .on : .off
-    }
-    @objc private func toggleDetectTempo() {
-        Prefs.detectTempo.toggle()
-        detectTempoItem?.state = Prefs.detectTempo ? .on : .off
-        vc?.tempoDetectionChanged()
-    }
-    @objc private func toggleInfo() {
-        guard let vc else { NSSound.beep(); return }
-        vc.toggleInfoPanel()
     }
 
     @objc private func chooseAllMidiInputs() { MidiSettings.allSources = true }

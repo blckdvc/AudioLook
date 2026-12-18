@@ -34,8 +34,8 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - **Tempo (BPM)**: automatic detection + match to a target BPM (pitch unchanged).
   The source BPM ("original" in the Tempo tile) is editable, or enter the loop's length in beats.
   A tempo written in the file name (`Guitar 112 BPM Dm.wav`, `loop_120bpm.wav`) is used as is,
-  instead of the detection. For sound effects, untick **Detect Tempo** in the menu bar icon's menu:
-  files play at their own speed and no tempo is shown.
+  instead of the detection. For sound effects, turn off the **switch of the Tempo tile**: the tile
+  greys out, nothing is detected, files play at their own speed and no tempo is shown.
 - **Lock the tempo** (padlock in the Tempo tile): every file you browse plays at your song's
   tempo, instead of going back to its own.
 - **Key from the file name** (`Dm`, `F#min`, `Bb`, `A minor`) shown in the info line, with the key
@@ -53,9 +53,11 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - Window **opacity** (100 % to 50 %) from the menu bar icon's menu.
 - **Follow the Finder selection**: selecting an audio file opens and plays it automatically;
   a non-audio selection stops playback. Playback also stops when the window is closed.
-  Untick **Play on Open** in the menu bar icon's menu to load files without playing them (Space plays).
-- **File info** (press **I**, or **File Info** in the menu bar icon's menu): a small window with the
-  format, sample rate, bit depth, channels, bit rate, size, and the file's metadata: title,
+  Click the small **badge on the Play button** (or right-click Play › **Play on Open**) to load files
+  without playing them (Space plays).
+- **File info** (the **ⓘ** button next to **Original**, or press **I**): a drawer slides out of the
+  side of the window with the format, sample rate, bit depth, channels, bit rate, size, and the
+  file's metadata: title,
   description, author, category, library, date, copyright… It reads Broadcast Wave (bext), iXML
   and RIFF INFO from WAV files, AIFF text chunks, and the tags of MP3, M4A, FLAC and other files.
 - **Export**: **drag the lower half of the waveform** straight into any DAW (or the Finder) — drop it exactly

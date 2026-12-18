@@ -138,7 +138,11 @@ final class Updater {
               let dmg = link(dmgAsset) else { return nil }
         let shaName = name(dmgAsset) + ".sha256"
         let sha = assets.first(where: { name($0) == shaName }).flatMap { link($0) }
-        let version = (tag.hasPrefix("v") || tag.hasPrefix("V")) ? String(tag.dropFirst()) : tag
+        var version = (tag.hasPrefix("v") || tag.hasPrefix("V")) ? String(tag.dropFirst()) : tag
+        // tag « 1.7.0-2 » (pas d'espace ni de parenthèse dans un tag) = version « 1.7.0 (2) »
+        if let r = version.range(of: #"-(\d+)$"#, options: .regularExpression) {
+            version = String(version[..<r.lowerBound]) + " (" + String(version[r].dropFirst()) + ")"
+        }
         return Release(version: version,
                        notes: obj["body"] as? String ?? "",
                        pageURL: (obj["html_url"] as? String).flatMap { URL(string: $0) },
