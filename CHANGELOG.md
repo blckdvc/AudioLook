@@ -2,6 +2,11 @@
 
 All notable changes to **AudioLook**.
 
+## 1.7.1 — 2026-12-18
+- **The attack is no longer softened when the loop is off.** Starting playback from A (Space or
+  the Play button) used a short fade-in that ate the first milliseconds of the transient; it now
+  starts intact, as it already did in loop mode. Resuming mid-file still fades in to avoid a click.
+
 ## 1.7.0 (2) — 2026-12-18
 - **Play on Open moves to the Play button.** A small badge on the Play button switches it on and
   off (also in the Play button's right-click menu).
