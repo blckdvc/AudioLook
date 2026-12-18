@@ -7,8 +7,10 @@ cd "$(dirname "$0")"
 
 VERSION=$(grep -m1 'CFBundleShortVersionString' build.sh | sed -E 's/.*<string>([^<]+)<\/string>.*/\1/')
 [ -n "$VERSION" ] || { echo "Version introuvable dans build.sh"; exit 1; }
+# « 1.7.0 (2) » → tag « 1.7.0-2 » (un tag n'a ni espace ni parenthèse)
+TAG=$(echo "$VERSION" | sed -E 's/ \(([0-9]+)\)$/-\1/')
 command -v gh >/dev/null || { echo "GitHub CLI absent : brew install gh, puis gh auth login"; exit 1; }
-if gh release view "$VERSION" >/dev/null 2>&1; then
+if gh release view "$TAG" >/dev/null 2>&1; then
   echo "La release $VERSION existe déjà — incrémente la version dans build.sh (CFBundleShortVersionString + CFBundleVersion)."
   exit 1
 fi
@@ -30,6 +32,6 @@ echo "→ Release GitHub $VERSION"
 git add AudioLook.dmg
 git diff --cached --quiet || git commit -m "Release $VERSION"
 git push origin HEAD
-gh release create "$VERSION" AudioLook.dmg AudioLook.dmg.sha256 \
+gh release create "$TAG" AudioLook.dmg AudioLook.dmg.sha256 \
   --title "AudioLook $VERSION" --notes "$NOTES"
 echo "✓ Publiée."

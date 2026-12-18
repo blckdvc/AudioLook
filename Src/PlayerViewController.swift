@@ -26,9 +26,13 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private var targetBPM: Double = 120
     private var sourceDuration: Double = 0
     private var bpmFromName = false              // tempo lu dans le nom du fichier (« 112 BPM »)
-    /// Tempo connu (détecté, lu dans le nom ou tapé). Faux quand la détection est coupée :
-    /// le fichier est joué à sa vitesse et le tempo n'est pas affiché.
-    private var tempoKnown = true
+    /// Tempo actif (interrupteur de la tuile Tempo). Coupé (bruitages, ambiances) : pas de détection,
+    /// le fichier est joué à sa vitesse, la tuile est grisée et le tempo n'est pas affiché.
+    private var tempoKnown: Bool { tempoToggle.state == .on }
+    private let tempoToggle = NSSwitch()
+    private var tempoDimmed: [NSView] = []          // éléments de la tuile Tempo grisés quand le tempo est coupé
+    private let autoplayBadge = RoundButton()       // pastille « lecture automatique » posée sur le bouton Lecture
+    private let infoButton = RoundButton()          // ouvre le tiroir des infos du fichier
     private var fileKey: SampleHints.Key?        // tonalité lue dans le nom du fichier (« Dm »)
     /// Tempo verrouillé : le tempo cible reste le même d'un fichier à l'autre (le tempo du morceau).
     private let tempoLockButton = RoundButton()
@@ -126,6 +130,26 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         configureRound(loopButton, "repeat", #selector(toggleLoop), size: 34, point: 14)
         loopButton.setButtonType(.toggle); loopButton.state = .on
         loopButton.toolTip = Lang.t("Loop (L)", "Boucle (L)")
+        // pastille posée en bas à droite du bouton Lecture : lecture automatique à l'ouverture d'un fichier
+        configureRound(autoplayBadge, "autostartstop", #selector(toggleAutoplay), size: 18, point: 8)
+        autoplayBadge.setButtonType(.pushOnPushOff)
+        autoplayBadge.state = Prefs.autoplay ? .on : .off
+        autoplayBadge.toolTip = Lang.t("Play on open: files start playing as soon as they're opened or selected in the Finder",
+                                       "Lecture automatique : les fichiers démarrent dès qu'ils sont ouverts ou sélectionnés dans le Finder")
+        autoplayBadge.setAccessibilityLabel(Lang.t("Play on open", "Lecture automatique"))
+        autoplayBadge.translatesAutoresizingMaskIntoConstraints = false
+        playButton.addSubview(autoplayBadge)
+        NSLayoutConstraint.activate([
+            autoplayBadge.trailingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: 5),
+            autoplayBadge.bottomAnchor.constraint(equalTo: playButton.bottomAnchor, constant: 3),
+        ])
+        // clic droit sur Lecture : le même réglage, en toutes lettres
+        let playMenu = NSMenu()
+        let autoItem = NSMenuItem(title: Lang.t("Play on Open", "Lecture automatique"), action: #selector(toggleAutoplayFromMenu), keyEquivalent: "")
+        autoItem.target = self
+        playMenu.addItem(autoItem)
+        playMenu.delegate = self
+        playButton.menu = playMenu
         let center = hstack([backButton, playButton, loopButton], 14); center.alignment = .centerY
 
         bypassButton.setButtonType(.pushOnPushOff); bypassButton.isBordered = false
@@ -147,7 +171,10 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         levelButton.state = (!DemoData.isEnabled && UserDefaults.standard.bool(forKey: matchLevelKey)) ? .on : .off
         levelButton.toolTip = Lang.t("Same volume: every file plays at the same loudness, so the loudest one doesn't sound “better” (also in the drag export)",
                                      "Même volume : chaque fichier est joué au même niveau, le plus fort ne paraît pas « meilleur » (aussi à l'export par glisser)")
-        let right = hstack([flex(), bypassButton, spacer(2), levelButton, volSlider], 6); right.alignment = .centerY
+        configureRound(infoButton, "info.circle", #selector(toggleInfoButton), size: 26, point: 12)
+        infoButton.setButtonType(.pushOnPushOff)
+        infoButton.toolTip = Lang.t("File info: format, sample rate, bit depth, metadata… (I)", "Infos du fichier : format, fréquence, résolution, métadonnées… (I)")
+        let right = hstack([flex(), infoButton, spacer(2), bypassButton, spacer(2), levelButton, volSlider], 6); right.alignment = .centerY
         let left = hstack([timeLabel, flex()], 0); left.alignment = .centerY
         let transport = hstack([left, center, right], 12); transport.alignment = .centerY
         transport.distribution = .fill
@@ -194,11 +221,20 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         tempoLockButton.state = tempoLocked ? .on : .off
         tempoLockButton.toolTip = Lang.t("Lock the tempo: the next files play at this tempo too (your song's tempo)",
                                          "Verrouiller le tempo : les fichiers suivants sont joués à ce tempo aussi (celui de votre morceau)")
+        tempoToggle.controlSize = .mini
+        tempoToggle.state = Prefs.detectTempo ? .on : .off
+        tempoToggle.target = self; tempoToggle.action = #selector(tempoToggleChanged)
+        tempoToggle.setAccessibilityLabel(Lang.t("Tempo", "Tempo"))
+        tempoToggle.toolTip = Lang.t("Tempo on: detect the tempo and match it to the target. Off (sound effects): no detection, files play at their own speed",
+                                     "Tempo activé : détecter le tempo et le caler sur la cible. Désactivé (bruitages) : pas de détection, les fichiers jouent à leur vitesse")
+        let origLabel = unitLabel(Lang.t("original", "d'origine")), bpmLabel = unitLabel("BPM", 12)
+        let beatsLabel = unitLabel(Lang.t("beats · double-click to reset", "temps · double-clic : origine"))
+        tempoDimmed = [tempoLockButton, origLabel, srcBPMField, tgtField, bpmLabel, tgtSlider, beatsField, beatsLabel]
         let tempoTile = tile(
-            header: [tileTitle(Lang.t("Tempo", "Tempo")), tempoLockButton, flex(), unitLabel(Lang.t("original", "d'origine")), srcBPMField],
-            value: [tgtField, unitLabel("BPM", 12)],
+            header: [tileTitle(Lang.t("Tempo", "Tempo")), tempoLockButton, flex(), origLabel, srcBPMField, tempoToggle],
+            value: [tgtField, bpmLabel],
             control: tgtSlider,
-            caption: [beatsField, unitLabel(Lang.t("beats · double-click to reset", "temps · double-clic : origine"))],
+            caption: [beatsField, beatsLabel],
             fitsContent: true)
         let pitchTile = tile(
             header: [tileTitle(Lang.t("Pitch", "Hauteur")), flex(), unitLabel("−24 … +24")],
@@ -311,6 +347,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         for v in [transport, tiles, midiStrip] as [NSView] { v.setContentHuggingPriority(.required, for: .vertical) }
         view = root
         updateGridLabel()
+        updateTempoControls()
     }
 
     // Helpers UI
@@ -417,6 +454,14 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         levelButton.image = sym(level ? "speaker.wave.2.circle.fill" : "speaker.wave.2.fill")
         levelButton.contentTintColor = level ? .controlAccentColor : .secondaryLabelColor
         levelButton.fillColor = level ? UIStyle.regionTint : .clear
+        let auto = autoplayBadge.state == .on
+        autoplayBadge.fillColor = auto ? .controlAccentColor : UIStyle.surface
+        autoplayBadge.strokeColor = auto ? .clear : UIStyle.line
+        autoplayBadge.contentTintColor = auto ? .white : .secondaryLabelColor
+        let info = infoButton.state == .on
+        infoButton.image = sym(info ? "info.circle.fill" : "info.circle")
+        infoButton.contentTintColor = info ? .controlAccentColor : .secondaryLabelColor
+        infoButton.fillColor = info ? UIStyle.regionTint : .clear
         let locked = tempoLockButton.state == .on
         tempoLockButton.image = sym(locked ? "lock.fill" : "lock.open")
         tempoLockButton.contentTintColor = locked ? .controlAccentColor : .tertiaryLabelColor
@@ -436,7 +481,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         let wanted = url.resolvingSymlinksInPath().path
         index = siblings.firstIndex { $0.resolvingSymlinksInPath().path == wanted } ?? 0
         load(siblings[index])
-        if Prefs.infoPanelVisible && !infoPanel.isVisible { restoreInfoPanel() }
+        if Prefs.infoPanelVisible && !infoPanel.isOpen { restoreInfoPanel() }
     }
 
     private func load(_ url: URL) {
@@ -456,6 +501,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     private func loadAudio(_ url: URL) {
         volSlider.isEnabled = true
         levelButton.isEnabled = true
+        let tempoOn = tempoKnown
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let src = SampleProcessor.read(url: url) else {
                 DispatchQueue.main.async { self?.titleLabel.stringValue = Lang.t("Can't play this file", "Lecture impossible") }; return
@@ -464,21 +510,20 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
             let name = url.deletingPathExtension().lastPathComponent
             let named = SampleHints.bpm(fromName: name)
             // détection coupée (bruitages, ambiances) : pas d'estimation, le fichier joue à sa vitesse
-            let detected: Double? = named ?? (Prefs.detectTempo ? BPMDetector.detect(src) : nil)
+            let detected: Double? = tempoOn ? (named ?? BPMDetector.detect(src)) : nil
             let gain = LoudnessMatch.gain(frames: src.frames, sampleRate: src.sampleRate)
             DispatchQueue.main.async {
                 guard let self, self.currentURL == url else { return }
                 self.sourceDuration = Double(src.frameCount) / src.sampleRate
-                self.tempoKnown = detected != nil
-                // tempo inconnu : source = cible (vitesse d'origine), au tempo verrouillé s'il y en a un
-                let bpm = detected ?? (self.tempoLocked ? self.lockedBPM : 120)
+                // tempo coupé : source = cible (vitesse d'origine) ; la grille suit le tempo du nom s'il y en a un
+                let bpm = detected ?? named ?? 120
                 self.sourceBPM = bpm
                 self.bpmFromName = named != nil
                 self.updateTempoControls()
                 self.fileKey = SampleHints.key(fromName: name)
                 self.matchGain = gain
                 // chaque sample repart à son tempo natif, sauf si le tempo du morceau est verrouillé
-                self.targetBPM = self.tempoLocked ? self.lockedBPM : bpm
+                self.targetBPM = self.tempoLocked && self.tempoKnown ? self.lockedBPM : bpm
                 self.tgtSlider.doubleValue = self.targetBPM
                 // applique les traitements courants AVANT le rendu
                 self.player.levelGain = self.levelButton.state == .on ? gain : 1
@@ -507,13 +552,13 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         midi.bypass = (bypassButton.state == .on)
         midi.setTranspose(Float(pitchSlider.doubleValue.rounded()))
         midi.onStateChange = { [weak self] in self?.refresh() }
-        tempoKnown = true; updateTempoControls()
+        updateTempoControls()
         guard midi.load(url: url, autoplay: Prefs.autoplay) else {
             titleLabel.stringValue = Lang.t("Can't play this file", "Lecture impossible"); return
         }
         sourceBPM = midi.sourceBPM.rounded()
         bpmFromName = false; fileKey = nil
-        targetBPM = tempoLocked ? lockedBPM : sourceBPM
+        targetBPM = tempoLocked && tempoKnown ? lockedBPM : sourceBPM
         tgtSlider.doubleValue = targetBPM
         midi.setRate(Float(rateFromBPM()))
         sourceDuration = midi.duration
@@ -561,19 +606,56 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         midiNoteClear?.cancel()          // le nom de la note reste affiché pour la capture
     }
 
-    // MARK: Réglages du menu (barre des menus)
+    // MARK: Lecture automatique · infos du fichier · tempo activé
 
-    /// Fenêtre « Infos » : métadonnées du fichier en cours (touche I).
-    var isInfoPanelVisible: Bool { infoPanel.isVisible }
-    func toggleInfoPanel() {
-        if infoPanel.isVisible { infoPanel.close() } else { infoPanel.show(url: currentURL, beside: view.window) }
+    @objc private func toggleAutoplay() {
+        Prefs.autoplay = autoplayBadge.state == .on
+        styleTransport(); focusWave()
     }
-    /// Rouvre la fenêtre « Infos » si elle était ouverte à la fermeture de l'app.
+    @objc private func toggleAutoplayFromMenu() {
+        autoplayBadge.state = autoplayBadge.state == .on ? .off : .on
+        toggleAutoplay()
+    }
+
+    /// Tiroir « Infos » collé à la fenêtre : métadonnées du fichier en cours (bouton ⓘ ou touche I).
+    @objc private func toggleInfoButton() { toggleInfoPanel(); focusWave() }
+    func toggleInfoPanel() {
+        if infoPanel.isOpen { infoPanel.close() } else { infoPanel.show(url: currentURL, beside: view.window) }
+    }
+    /// Rouvre le tiroir « Infos » s'il était ouvert à la fermeture de la fenêtre ou de l'app.
     func restoreInfoPanel() { if Prefs.infoPanelVisible { infoPanel.show(url: currentURL, beside: view.window) } }
-    /// Détection du tempo activée ou coupée : le fichier en cours est rechargé avec le nouveau réglage.
-    func tempoDetectionChanged() {
-        guard let url = currentURL, !isMidi else { return }
-        load(url)
+
+    /// Interrupteur de la tuile Tempo : coupé, plus de détection ni d'étirement, la tuile se grise.
+    @objc private func tempoToggleChanged() {
+        let on = tempoToggle.state == .on
+        Prefs.detectTempo = on
+        updateTempoControls()
+        defer { focusWave() }
+        guard on else {
+            targetBPM = sourceBPM; tgtSlider.doubleValue = targetBPM   // vitesse d'origine
+            applyTempo(); updateInfo()
+            return
+        }
+        // réactivé : tempo du nom, sinon détection (en tâche de fond pour l'audio)
+        guard !isMidi, let src = player.source, let url = currentURL else {
+            if isMidi { sourceBPM = midi.sourceBPM.rounded(); retarget() }
+            return
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let bpm = SampleHints.bpm(fromName: name) ?? BPMDetector.detect(src)
+            DispatchQueue.main.async {
+                guard let self, self.currentURL == url, self.tempoKnown else { return }
+                self.sourceBPM = bpm
+                self.retarget()
+            }
+        }
+    }
+    /// Tempo cible après un changement de tempo d'origine : celui du morceau s'il est verrouillé.
+    private func retarget() {
+        targetBPM = tempoLocked ? lockedBPM : sourceBPM
+        tgtSlider.doubleValue = targetBPM
+        applyTempo(); updateInfo()
     }
 
     private func navigate(_ d: Int) { guard !siblings.isEmpty else { return }; index = (index + d + siblings.count) % siblings.count; load(siblings[index]) }
@@ -585,7 +667,7 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         return targetBPM / sourceBPM
     }
     private func applyTempo() {
-        if tempoLocked { lockedBPM = targetBPM }
+        if tempoLocked && tempoKnown { lockedBPM = targetBPM }
         active.setRate(Float(rateFromBPM()))
         updateGrid(); updateValues(); scheduleReprocess()
     }
@@ -595,29 +677,23 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
         focusWave()
     }
     @objc private func srcBPMEdited() {
-        if let n = intIn(srcBPMField.stringValue), n > 20 { sourceBPM = Double(min(max(n, 30), 300)); tempoBecameKnown(); applyTempo() } else { updateValues() }
+        if let n = intIn(srcBPMField.stringValue), n > 20 { sourceBPM = Double(min(max(n, 30), 300)); applyTempo() } else { updateValues() }
         focusWave()
     }
     @objc private func beatsEdited() {
         if let n = intIn(beatsField.stringValue), n > 0, sourceDuration > 0 {
             sourceBPM = (Double(n) * 60.0 / sourceDuration).rounded()
-            tempoBecameKnown()
             applyTempo()
         } else { updateValues() }
         focusWave()
     }
-    /// Tempo tapé à la main alors que la détection est coupée : le tempo cible redevient réglable.
-    private func tempoBecameKnown() {
-        guard !tempoKnown else { return }
-        tempoKnown = true
-        updateTempoControls(); updateInfo()
-    }
-    /// Tempo cible réglable si le fichier est traité (pas « Original ») et son tempo connu ;
-    /// le tempo d'origine et le nombre de temps restent modifiables pour le renseigner.
+    /// Tuile Tempo réglable si le tempo est activé et le fichier traité (pas « Original ») ;
+    /// tempo coupé, la tuile est grisée (sauf son interrupteur).
     private func updateTempoControls() {
-        let on = bypassButton.state == .off
-        srcBPMField.isEnabled = on; beatsField.isEnabled = on
-        tgtField.isEnabled = on && tempoKnown; tgtSlider.isEnabled = on && tempoKnown
+        let on = bypassButton.state == .off && tempoKnown
+        for c in [srcBPMField, beatsField, tgtField, tgtSlider, tempoLockButton] as [NSControl] { c.isEnabled = on }
+        for v in tempoDimmed { v.alphaValue = tempoKnown ? 1 : 0.35 }
+        updateValues()
     }
     private func resetTempo() { targetBPM = sourceBPM; tgtSlider.doubleValue = targetBPM; applyTempo() }
     @objc private func toggleTempoLock() {
@@ -693,6 +769,11 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupMidiInput()
+        infoPanel.onOpenChange = { [weak self] open in
+            guard let self else { return }
+            self.infoButton.state = open ? .on : .off
+            self.styleTransport()
+        }
         // Couleur d'accentuation changée dans Réglages Système : les calques (boutons, tuiles) gardent
         // une copie de leur couleur, on les repeint tous pour suivre la nouvelle couleur sans relancer.
         accentObservers = [
@@ -970,6 +1051,13 @@ final class PlayerViewController: NSViewController, NSWindowDelegate {
 
 // MARK: Barre d'outils vide : elle ne sert qu'à afficher le titre et le sous-titre natifs,
 // alignés sur les boutons de la fenêtre (le transport est sous la forme d'onde).
+/// Menu du clic droit sur Lecture : coche « Lecture automatique » selon le réglage.
+extension PlayerViewController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items.first?.state = autoplayBadge.state
+    }
+}
+
 extension PlayerViewController: NSToolbarDelegate {
 
     func makeToolbar() -> NSToolbar {

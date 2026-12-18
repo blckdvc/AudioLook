@@ -2,34 +2,58 @@ import Cocoa
 import AVFoundation
 import AudioToolbox
 
-/// Petite fenêtre « Infos » : caractéristiques techniques et métadonnées du fichier en cours
-/// (fréquence, résolution, débit, taille… puis titre, description, auteur, catégorie…).
-/// S'ouvre avec la touche I ou depuis le menu de la barre des menus, et suit le fichier chargé.
-final class FileInfoPanel: NSObject, NSWindowDelegate {
-    private var panel: NSPanel?
+/// Tiroir « Infos » collé au bord droit de la fenêtre d'AudioLook (à gauche s'il n'y a pas la place) :
+/// caractéristiques techniques et métadonnées du fichier en cours (fréquence, résolution, débit,
+/// taille… puis titre, description, auteur, catégorie…). Il glisse de derrière la fenêtre, la suit
+/// quand on la déplace ou la redimensionne, et se met à jour à chaque fichier chargé.
+final class FileInfoPanel: NSObject {
+    private var drawer: DrawerPanel?
+    private weak var host: NSWindow?
     private let text = NSTextView()
     private var url: URL?
     private var token = 0
+    private var onLeft = false
+    private var observers: [NSObjectProtocol] = []
+    private let width: CGFloat = 290
 
-    var isVisible: Bool { panel?.isVisible ?? false }
+    /// Ouvert ou en cours d'ouverture (le bouton ⓘ du lecteur suit cet état).
+    private(set) var isOpen = false { didSet { if oldValue != isOpen { onOpenChange?(isOpen) } } }
+    var onOpenChange: ((Bool) -> Void)?
 
-    /// Ouvre la fenêtre (à droite de la fenêtre principale la première fois) sur `url`.
+    /// Ouvre le tiroir contre `main`, sur `url`.
     func show(url: URL?, beside main: NSWindow?) {
-        let p = panel ?? makePanel(beside: main)
+        guard let main else { return }
+        let d = drawer ?? makeDrawer()
+        if host !== main { detach(); host = main; observe(main) }
         Prefs.infoPanelVisible = true
-        p.orderFront(nil)                 // sans prendre le clavier : le Finder ou le lecteur le gardent
+        isOpen = true
+        if d.parent == nil {
+            onLeft = !fitsRight(main)
+            d.setFrame(frame(for: main, open: false), display: false)
+            main.addChildWindow(d, ordered: .below)     // glisse de derrière la fenêtre
+            d.level = main.level
+        }
+        slide(d, to: frame(for: main, open: true))
         if let url, url != self.url || text.string.isEmpty { fileChanged(url) }
     }
-    func close() { panel?.close() }       // windowWillClose → réglage mémorisé
-    /// Fenêtre principale fermée : on masque aussi les infos, sans oublier qu'elles étaient ouvertes.
-    func hideWithMainWindow() { panel?.orderOut(nil) }
 
-    func windowWillClose(_ notification: Notification) { Prefs.infoPanelVisible = false }
+    /// Referme le tiroir (il rentre derrière la fenêtre) ; le choix est mémorisé.
+    func close() {
+        Prefs.infoPanelVisible = false
+        retract()
+    }
+    /// Fenêtre principale fermée : le tiroir disparaît avec elle, sans oublier qu'il était ouvert.
+    func hideWithMainWindow() {
+        guard let d = drawer else { return }
+        isOpen = false
+        d.parent?.removeChildWindow(d)
+        d.orderOut(nil)
+    }
 
-    /// Nouveau fichier chargé : les infos sont relues (en tâche de fond) si la fenêtre est ouverte.
+    /// Nouveau fichier chargé : les infos sont relues (en tâche de fond) si le tiroir est ouvert.
     func fileChanged(_ url: URL) {
         self.url = url
-        guard isVisible else { return }
+        guard isOpen else { return }
         token += 1
         let t = token
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -41,64 +65,135 @@ final class FileInfoPanel: NSObject, NSWindowDelegate {
         }
     }
 
-    // MARK: Fenêtre
+    // MARK: Position
 
-    private func makePanel(beside main: NSWindow?) -> NSPanel {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 380),
-                        styleMask: [.titled, .closable, .resizable, .utilityWindow],
-                        backing: .buffered, defer: true)
-        p.title = Lang.t("Info", "Infos")
-        p.isFloatingPanel = true
-        p.level = .floating
-        p.hidesOnDeactivate = false       // AudioLook suit le Finder : les infos restent visibles
-        p.becomesKeyOnlyIfNeeded = true
-        p.isReleasedWhenClosed = false
-        p.contentMinSize = NSSize(width: 260, height: 180)
-        p.delegate = self
+    /// Le tiroir dépasse de 6 pt sous le bord de la fenêtre et laisse la barre de titre dégagée.
+    private func frame(for main: NSWindow, open: Bool) -> NSRect {
+        let m = main.frame
+        let top: CGFloat = 44, bottom: CGFloat = 12, tuck: CGFloat = 6
+        let h = max(160, m.height - top - bottom)
+        let x: CGFloat
+        if onLeft { x = open ? m.minX - width + tuck : m.minX }
+        else { x = open ? m.maxX - tuck : m.maxX - width }
+        return NSRect(x: x, y: m.minY + bottom, width: width, height: h)
+    }
+    private func fitsRight(_ main: NSWindow) -> Bool {
+        guard let screen = (main.screen ?? NSScreen.main)?.visibleFrame else { return true }
+        return main.frame.maxX + width - 6 <= screen.maxX || main.frame.minX - width < screen.minX
+    }
 
-        let scroll = NSScrollView(frame: p.contentView!.bounds)
-        scroll.autoresizingMask = [.width, .height]
+    private func slide(_ d: NSWindow, to target: NSRect) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            d.animator().setFrame(target, display: true)
+        }
+    }
+    private func retract() {
+        guard let d = drawer, let main = host, isOpen else { return }
+        isOpen = false
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            d.animator().setFrame(frame(for: main, open: false), display: true)
+        }, completionHandler: { [weak self, weak d] in
+            guard let self, let d, !self.isOpen else { return }   // rouvert entre-temps
+            d.parent?.removeChildWindow(d)
+            d.orderOut(nil)
+        })
+    }
+
+    /// Suit la fenêtre : redimensionnée, elle emmène le tiroir (déplacée, il suit déjà en tant qu'enfant).
+    private func observe(_ main: NSWindow) {
+        let nc = NotificationCenter.default
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            observers.append(nc.addObserver(forName: name, object: main, queue: .main) { [weak self] _ in
+                guard let self, self.isOpen, let d = self.drawer, let main = self.host else { return }
+                d.setFrame(self.frame(for: main, open: true), display: true)
+            })
+        }
+    }
+    private func detach() {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+    }
+    deinit { detach() }
+
+    // MARK: Tiroir
+
+    private func makeDrawer() -> DrawerPanel {
+        let d = DrawerPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        d.isFloatingPanel = true
+        d.hidesOnDeactivate = false       // AudioLook suit le Finder : les infos restent visibles
+        d.becomesKeyOnlyIfNeeded = true
+        d.isReleasedWhenClosed = false
+        d.backgroundColor = .clear
+        d.isOpaque = false
+        d.hasShadow = true
+
+        let glass = GlassView(frame: NSRect(x: 0, y: 0, width: width, height: 400))
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 12
+        glass.layer?.cornerCurve = .continuous
+        glass.layer?.masksToBounds = true
+        glass.autoresizingMask = [.width, .height]
+
+        let title = NSTextField(labelWithString: Lang.t("Info", "Infos"))
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        title.textColor = .secondaryLabelColor
+        let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: Lang.t("Close", "Fermer")) ?? NSImage(),
+                                   target: self, action: #selector(closeClicked))
+        closeButton.isBordered = false
+        closeButton.contentTintColor = .tertiaryLabelColor
+        closeButton.toolTip = Lang.t("Close (I)", "Fermer (I)")
+
+        let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        text.frame = scroll.contentView.bounds
-        text.autoresizingMask = [.width]
+        scroll.autohidesScrollers = true
         text.isEditable = false; text.isSelectable = true   // on peut copier une description
         text.drawsBackground = false
-        text.textContainerInset = NSSize(width: 12, height: 12)
+        text.textContainerInset = NSSize(width: 14, height: 4)
         text.isVerticallyResizable = true; text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
         text.minSize = NSSize(width: 0, height: 0)
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         text.textContainer?.widthTracksTextView = true
         scroll.documentView = text
-        p.contentView?.addSubview(scroll)
 
-        if !p.setFrameUsingName("AudioLookInfo") {
-            if let m = main?.frame {
-                p.setFrameOrigin(NSPoint(x: m.maxX + 8, y: m.maxY - p.frame.height))
-                // pas de place à droite : à gauche de la fenêtre principale
-                if let screen = main?.screen?.visibleFrame, p.frame.maxX > screen.maxX {
-                    p.setFrameOrigin(NSPoint(x: max(screen.minX, m.minX - p.frame.width - 8), y: p.frame.minY))
-                }
-            } else { p.center() }
-        }
-        p.setFrameAutosaveName("AudioLookInfo")
-        panel = p
-        return p
+        for v in [title, closeButton, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; glass.addSubview(v) }
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 18),
+            title.topAnchor.constraint(equalTo: glass.topAnchor, constant: 12),
+            closeButton.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -10),
+            closeButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -8),
+        ])
+        d.contentView = glass
+        text.frame = NSRect(x: 0, y: 0, width: width, height: 100)
+        drawer = d
+        return d
     }
 
+    @objc private func closeClicked() { close() }
+
     private func display(_ sections: [FileInfo.Section], name: String) {
-        let labelW: CGFloat = 104
+        let labelW: CGFloat = 96
         let para = NSMutableParagraphStyle()
         para.tabStops = [NSTextTab(textAlignment: .left, location: labelW)]
         para.headIndent = labelW
         para.paragraphSpacing = 3
         let label: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]
         let value: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: para]
-        let head = NSMutableParagraphStyle(); head.paragraphSpacingBefore = 8; head.paragraphSpacing = 4
-        let heading: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: head]
+        let head = NSMutableParagraphStyle(); head.paragraphSpacingBefore = 10; head.paragraphSpacing = 4
+        let heading: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: head]
 
         let s = NSMutableAttributedString()
-        let titleStyle = NSMutableParagraphStyle(); titleStyle.paragraphSpacing = 6; titleStyle.lineBreakMode = .byCharWrapping
+        let titleStyle = NSMutableParagraphStyle(); titleStyle.paragraphSpacing = 4; titleStyle.lineBreakMode = .byCharWrapping
         s.append(NSAttributedString(string: name + "\n", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor, .paragraphStyle: titleStyle]))
         for sec in sections where !sec.rows.isEmpty {
             s.append(NSAttributedString(string: sec.title.uppercased() + "\n", attributes: heading))
@@ -113,6 +208,11 @@ final class FileInfoPanel: NSObject, NSWindowDelegate {
         text.textStorage?.setAttributedString(s)
         text.scrollToBeginningOfDocument(nil)
     }
+}
+
+/// Fenêtre sans bord qui peut quand même prendre le clavier (copier une description).
+final class DrawerPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
 }
 
 // MARK: - Lecture des informations
