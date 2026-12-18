@@ -23,8 +23,9 @@ APP="${TMPDIR:-/tmp}/AudioLook-build/AudioLook.app" ./makedmg.command
 shasum -a 256 AudioLook.dmg | awk '{print $1"  AudioLook.dmg"}' > AudioLook.dmg.sha256
 cat AudioLook.dmg.sha256
 
-# Notes = section « ## $VERSION » du CHANGELOG
-NOTES=$(awk -v v="## $VERSION " 'index($0, v) == 1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md)
+# Notes = sections du CHANGELOG de « ## $VERSION » et des deux versions précédentes (n, n-1, n-2),
+# chacune avec son titre : la fenêtre de mise à jour les affiche toutes, même à qui a sauté une version
+NOTES=$(awk -v v="## $VERSION " 'index($0, v) == 1 {f=1} f && /^## / && ++n > 3 {exit} f' CHANGELOG.md)
 [ -n "$NOTES" ] || NOTES="AudioLook $VERSION"
 
 echo "→ Release GitHub $VERSION"
